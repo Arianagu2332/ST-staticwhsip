@@ -13,6 +13,7 @@ import {
   build,
   plan,
   route,
+  endpoint,
   style,
   inject,
 } from './core.js';
@@ -102,6 +103,24 @@ function reconcile(s) {
 function version(s, rows) {
   return JSON.stringify([epoch, s.k, identity(s.x.chat), rows, prompts(s), route(s.x, s.c), s.c.rev]);
 }
+const secrets = new Map();
+async function direct(base, token, seconds, body) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), seconds * 1000);
+  try {
+    const headers = {Authorization: `Bearer ${token}`};
+    if (body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(base + (body ? '/chat/completions' : '/models'), {
+      method: body ? 'POST' : 'GET', headers, credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
+      signal:controller.signal, body:body && JSON.stringify(body),
+    });
+    if (!res.ok) throw Error(`独立连接 HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    if (/^独立连接 HTTP \d+$/.test(err.message)) throw err;
+    throw Error(controller.signal.aborted ? '超时' : '独立连接失败，请检查地址、跨域许可和返回格式');
+  } finally { clearTimeout(timeout); }
+}
 function send(body, seconds) {
   return new Promise((resolve, reject) => {
     const req = new XMLHttpRequest();
@@ -145,6 +164,9 @@ async function run(type = '自动') {
       if (type === '自动' && !checkpoint(c, x.chat, rows)) return;
       const before = version(s, rows);
       const recommended = recommend(s, data);
+      const target = route(x,c);
+      const token = c.link === '独立' ? secrets.get(k)?.get(target.custom_url) : null;
+      if (c.link === '独立' && !token) return notice(k,'请先填写独立 API 密钥，未发送');
       const current = () => {
         try {
           const now = scope();
@@ -166,8 +188,8 @@ async function run(type = '自动') {
         rows,
         type,
         preset: prompts(s),
-        target: route(x, c),
-        send,
+        target,
+        send: token ? ({custom_url,chat_completion_source,...payload},seconds) => direct(custom_url,token,seconds,payload) : send,
         current,
         save(entry) {
           if (!entry) {
@@ -323,8 +345,7 @@ function mount() {
       if (
         (num && (!n.value || !n.checkValidity())) ||
         (!num && !bool && n.value && !clean(n.value)) ||
-        (name === 'url' && /[?#@]/.test(n.value)) ||
-        (name.startsWith('price') && n.value && !/^\d+(\.\d+)?$/.test(n.value))
+        (name === 'url' && /[?#@]/.test(n.value))
       ) {
         n.value = scope().c[name];
         return notice(k, '输入无效或包含不安全内容');
@@ -355,6 +376,7 @@ function mount() {
       }, false);
       refreshStyle();
     };
+    return n;
   }
   button(root, c.enabled ? '关闭导演' : '启用导演', () =>
     change((a) => {
@@ -403,11 +425,61 @@ function mount() {
   el(
     'p',
     network,
-    '跟随支持 OpenAI、OpenRouter、Custom。独立使用宿主 Custom 安全凭据；地址须完全一致。不要在任何字段粘贴密钥。联动等总结完成，间隔按有效回复，手动零自动。失败也计数。',
+    '独立连接使用 OpenAI 兼容接口，浏览器直连。密钥仅在本页有效，刷新后需重填。',
   );
-  field(network, 'link', '连接', ['跟随', '独立']);
-  field(network, 'url', '独立地址');
-  field(network, 'model', '独立模型');
+  const link = field(network, 'link', '连接', ['跟随', '独立']);
+  const custom = el('div',network);
+  custom.hidden = link.value !== '独立';
+  link.addEventListener('change',()=>custom.hidden = link.value !== '独立');
+  const address = field(custom,'url','接口地址');
+  address.placeholder = 'https://example.com/v1';
+  const secret = el('input',el('label',custom,'API 密钥'));
+  secret.type='password'; secret.autocomplete='new-password';
+  const keys = secrets.get(k) || new Map();
+  secrets.set(k,keys);
+  const models = el('select',custom);
+  models.setAttribute('aria-label','可用模型');
+  const model = field(custom,'model','模型 ID');
+  model.placeholder='可直接输入';
+  const hint = el('p',custom);
+  let generation=0;
+  function resetList(){
+    generation++;
+    models.replaceChildren(new Option('请选择模型',''));
+    models.hidden=true;
+    hint.textContent='';
+  }
+  function selectAddress(){
+    resetList(); secret.value=''; secret.placeholder='输入密钥';
+    try { if(keys.has(endpoint(address.value))) secret.placeholder='已设置 · 本页有效'; } catch {}
+  }
+  selectAddress();
+  address.addEventListener('change',selectAddress);
+  secret.oninput=()=>{
+    resetList();
+    try {
+      const base=endpoint(address.value);
+      const keyText=secret.value.trim().replace(/^Bearer\s+/i,'');
+      if(keyText) keys.set(base,keyText); else keys.delete(base);
+    } catch { hint.textContent='请先填写有效接口地址'; }
+  };
+  button(custom,'拉取模型',async()=>{
+    const seq=++generation;
+    try {
+      const base=endpoint(address.value), token=keys.get(base);
+      if(!token) throw Error('请先填写 API 密钥');
+      hint.textContent='正在获取模型…';
+      const data=await direct(base, token, 20);
+      if(seq!==generation || !custom.isConnected) return;
+      const ids=[...new Set((Array.isArray(data?.data)?data.data:[]).map(v=>clean(v?.id)).filter(Boolean))].sort();
+      models.replaceChildren(new Option('请选择模型',''),...ids.map(v=>new Option(v,v)));
+      models.hidden=!ids.length;
+      if(ids.includes(model.value)) models.value=model.value;
+      hint.textContent=ids.length ? `已加载 ${ids.length} 个模型` : '未返回模型列表，可手填 ID';
+    } catch(err) { if(seq===generation) hint.textContent=err.message; }
+  });
+  button(custom,'清除本聊天密钥',()=>{ keys.clear(); selectAddress(); });
+  models.onchange=()=>{ if(models.value){ model.value=models.value; model.onchange(); } };
   field(network, 'mode', '触发', ['手动', '联动', '间隔']);
   for (const [n, t, ...bounds] of [
     ['temp', '温度', 0, 2, 0.1],
@@ -422,13 +494,11 @@ function mount() {
     ['recent', '补带最近消息摘要范围', 0, 50],
   ])
     field(network, n, t, bounds);
-  field(network, 'priceIn', '输入单价 / 百万 token');
-  field(network, 'priceOut', '输出单价 / 百万 token');
   const privacy = section('授权资料 · 手动补充');
   el(
     'p',
     privacy,
-    '默认只用可定位的摘要，不发送原始正文。资料变更会清除旧手记和提示。可先选手动暂缓。勾选区块后额外在本地解析明确闭合的 Memory 区块。',
+    '选中项可发给导演。更改资料授权会清除旧手记和提示。已读取 Yuzuki 时通常无需开启消息区块。',
   );
   for (const [n, t] of [
     ['sendFacts', '摘要及手动补充'],
@@ -505,10 +575,6 @@ function mount() {
       a.ledger.map((e) => ({
         ...e,
         usage: e.usage || '未知',
-        估费:
-          e.usage && a.priceIn && a.priceOut
-            ? (e.usage[0] * a.priceIn + e.usage[1] * a.priceOut) / 1e6
-            : '未知',
       })),
       null,
       2,

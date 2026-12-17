@@ -52,8 +52,6 @@ export const initial = () => ({
   input: 12000,
   output: 1200,
   timeout: 45,
-  priceIn: '',
-  priceOut: '',
   blocks: false,
   sendFacts: true,
   sendNotes: true,
@@ -77,6 +75,15 @@ export const initial = () => ({
   history: [],
   message: '默认关闭',
 });
+export function endpoint(value) {
+  let u;
+  try { u = new URL(value); } catch { throw Error('自定义地址无效'); }
+  if (u.username || u.password || /[?#@]/.test(value) || !clean(value) ||
+      !(u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(u.hostname))))
+    throw Error('自定义地址请使用 HTTPS 或本机地址，不含密钥与参数');
+  const path = u.pathname.replace(/\/+$/, '').replace(/\/(chat\/completions|models)$/, '');
+  return u.origin + (path || '/v1');
+}
 export function route(ctx, c) {
   const s = ctx.chatCompletionSettings || {},
     source = c.link === '独立' ? 'custom' : s.chat_completion_source;
@@ -86,6 +93,7 @@ export function route(ctx, c) {
   const model = clean(c.link === '独立' ? c.model : s[source + '_model']);
   if (!model || /^(?:auto|default)$/i.test(model) || model === 'openrouter/auto') throw Error('请指定模型');
   const target = { chat_completion_source: source, model };
+  if (c.link === '独立') return {...target, custom_url:endpoint(c.url)};
   if (source === 'custom') {
     let url;
     try {
@@ -101,8 +109,7 @@ export function route(ctx, c) {
       !(
         /^https:$/.test(url.protocol) ||
         (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
-      ) ||
-      (c.link === '独立' && c.url !== s.custom_url)
+      )
     )
       throw Error('自定义地址须与宿主一致且不含凭据');
     target.custom_url = s.custom_url;
@@ -334,7 +341,7 @@ export async function plan({ c, genre = c.genre, chat, rows, type, preset, targe
       entry.status = '已完成';
     }
   } catch (e) {
-    entry.status = ['超时', '拒绝、空响应或格式不符'].includes(e.message) ? e.message : '请求失败，未重试';
+    entry.status = ['超时', '拒绝、空响应或格式不符'].includes(e.message) || /^独立连接/.test(e.message) ? e.message : '请求失败，未重试';
   }
   save(entry);
 }

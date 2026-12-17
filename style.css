@@ -53,8 +53,26 @@
 #silent-band input[type='number'] {
   width: 95px;
 }
-#silent-band input[type='checkbox'] {
+#silent-band [hidden] { display: none !important; }
+#silent-band label:has(input[type='checkbox']) {
+  cursor: pointer;
+  min-height: 36px;
+  flex-wrap: nowrap;
+  padding: 3px 6px;
+}
+#silent-band label:has(input:checked) { color: var(--sb-accent); }
+#silent-band label input[type='checkbox'] {
+  appearance: auto !important;
   accent-color: var(--sb-accent);
+  cursor: pointer;
+  display: block !important;
+  flex: 0 0 21px;
+  width: 21px !important;
+  height: 21px !important;
+  opacity: 1 !important;
+  position: static !important;
+  pointer-events: auto !important;
+  padding: 0;
 }
 #silent-band textarea {
   width: 100%;
