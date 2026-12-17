@@ -1,0 +1,78 @@
+#silent-band {
+  --sb-accent: #dbbd87;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid #96836080;
+  border-radius: 10px;
+  background: #191c21;
+  color: #ede7dc;
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+#silent-band summary {
+  cursor: pointer;
+  color: var(--sb-accent);
+  font-weight: 650;
+  padding: 6px 0;
+}
+#silent-band details {
+  border-top: 1px solid #ffffff22;
+  margin-top: 8px;
+  padding: 4px 0;
+}
+#silent-band label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+#silent-band :is(button, input, textarea, select) {
+  background: #272d35;
+  color: inherit;
+  border: 1px solid #ffffff36;
+  padding: 6px;
+  border-radius: 6px;
+  max-width: 100%;
+  font: inherit;
+  box-sizing: border-box;
+}
+#silent-band button {
+  cursor: pointer;
+  margin: 3px 5px 3px 0;
+}
+#silent-band button:hover {
+  border-color: var(--sb-accent);
+}
+#silent-band button:first-of-type {
+  color: var(--sb-accent);
+}
+#silent-band input[type='number'] {
+  width: 95px;
+}
+#silent-band input[type='checkbox'] {
+  accent-color: var(--sb-accent);
+}
+#silent-band textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+}
+#silent-band pre {
+  white-space: pre-wrap;
+  max-height: 42vh;
+  overflow: auto;
+  background: #10151b;
+  padding: 9px;
+  font: 13px/1.65 monospace;
+  word-break: break-word;
+}
+#silent-band p {
+  font-size: 13px;
+  color: #c2c8cf;
+  margin: 7px 0;
+  white-space: pre-line;
+}

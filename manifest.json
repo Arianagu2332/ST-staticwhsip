@@ -1,0 +1,11 @@
+{
+  "display_name": "无声频段 · 长篇导演",
+  "loading_order": 90,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "generate_interceptor": "silentBandDirectorIntercept",
+  "author": "无声频段",
+  "version": "0.3.0"
+}
