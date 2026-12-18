@@ -1655,8 +1655,13 @@ function init() {
     menuObserver?.disconnect();
     document.getElementById(id + '-entry')?.remove();
   });
-  root.addEventListener('click', (event) => { if (event.target === root) closePanel(); });
-  const onEscape = (event) => { if (event.key === 'Escape' && !root.hidden) closePanel(); };
+  const onEscape = (event) => {
+    if (event.key !== 'Escape' || root.hidden) return;
+    const t = event.target;
+    if (t && typeof t.closest === 'function' && t.closest('input, textarea, select, [contenteditable="true"]'))
+      return;
+    closePanel();
+  };
   document.addEventListener('keydown', onEscape);
   listeners.push(() => document.removeEventListener('keydown', onEscape));
   window.silentBandDirectorIntercept = intercept;

@@ -2,7 +2,7 @@ import { candidates } from './events.js';
 export { inject } from './events.js';
 import { clean, facts } from './memory.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 
 // 五个可编辑提示词模块（A–E）。schema 由程序追加，不属于可编辑模块。
 export const defaults = {

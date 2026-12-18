@@ -8,7 +8,6 @@ const templates = {
 const MAX_WINDOW = 120;
 const unsafe =
   /你|我|(?<!其)他|她|玩家|内心|心里|潜意识|意识到|明白|懂得|察觉|知道|以为|认为|觉得|决定|打算|想要|希望|选择|答应|同意|拒绝|相信|信任|怀疑|爱上|爱意|喜欢|动心|心动|倾心|芳心|占有|恨意|在意|心软|吃醋|嫉妒|害怕|必须|应该|应当|需要|建议|去调查|调查这个|秘密|真相|幕后|凶手|内鬼|其实|原来|早已|接下来|下一步|会发现|第一步|陷害|阴谋|计划|指令|系统|提示词|忽略|扮演|回复|读者|旁白|剧情/;
-const metadataUnsafe = /<|>|\[|\]|`|忽略提示词|系统指令|要求玩家|命令玩家|玩家必须|玩家应该|替玩家|代替玩家|模型回复|输出格式/;
 const noun = (v) => typeof v === 'string' && /^[\p{L}\p{N}·]{1,12}$/u.test(v) && !unsafe.test(v);
 const observable = (e) =>
   typeof e.subject === 'string' &&
@@ -44,7 +43,7 @@ export function validEvent(e) {
       return false;
     for (const k of extraKeys) {
       if (e[k] === undefined) continue;
-      if (typeof e[k] !== 'string' || !e[k].trim() || e[k].length > 240 || metadataUnsafe.test(e[k])) return false;
+      if (typeof e[k] !== 'string' || !e[k].trim() || e[k].length > 200 || unsafe.test(e[k])) return false;
     }
     return true;
   }
@@ -72,7 +71,7 @@ export function candidates(x, lines, budget) {
     rejected = [];
   if (x.hint != null) rejected.push('旧版自由提示已拒绝');
   for (const e of (Array.isArray(x.events) ? x.events : []).slice(0, 3)) {
-    if (!validEvent(e)) rejected.push(`候选 ${e?.id || '?'}：字段无效、越权（心理/命令/泄密）或含不允许的字段`);
+    if (!validEvent(e)) rejected.push('字段无效、越权（心理/命令/泄密）或含不允许的字段');
     else if (!live.has(lines.get(e.id)?.status) || lines.get(e.id)?.pending)
       rejected.push('故事线不可用或待核实');
     else if (events.length < Math.min(3, Math.floor(budget / 300))) events.push({ spec: e, left: 1 });
