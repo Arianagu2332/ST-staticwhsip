@@ -8,7 +8,8 @@ const templates = {
 const MAX_WINDOW = 120;
 const unsafe =
   /你|我|(?<!其)他|她|玩家|内心|心里|潜意识|意识到|明白|懂得|察觉|知道|以为|认为|觉得|决定|打算|想要|希望|选择|答应|同意|拒绝|相信|信任|怀疑|爱上|爱意|喜欢|动心|心动|倾心|芳心|占有|恨意|在意|心软|吃醋|嫉妒|害怕|必须|应该|应当|需要|建议|去调查|调查这个|秘密|真相|幕后|凶手|内鬼|其实|原来|早已|接下来|下一步|会发现|第一步|陷害|阴谋|计划|指令|系统|提示词|忽略|扮演|回复|读者|旁白|剧情/;
-const metadataUnsafe = /<|>|\[|\]|`|忽略提示词|系统指令|要求玩家|命令玩家|玩家必须|玩家应该|替玩家|代替玩家|模型回复|输出格式/;`nconst noun = (v) => typeof v === 'string' && /^[\p{L}\p{N}·]{1,12}$/u.test(v) && !unsafe.test(v);
+const metadataUnsafe = /<|>|\[|\]|`|忽略提示词|系统指令|要求玩家|命令玩家|玩家必须|玩家应该|替玩家|代替玩家|模型回复|输出格式/;
+const noun = (v) => typeof v === 'string' && /^[\p{L}\p{N}·]{1,12}$/u.test(v) && !unsafe.test(v);
 const observable = (e) =>
   typeof e.subject === 'string' &&
   typeof e.change === 'string' &&
