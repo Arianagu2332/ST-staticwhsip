@@ -82,7 +82,7 @@ function togglePanel() {
   if (!root) return;
   root.hidden = !root.hidden;
   if (!root.hidden) {
-    mount();
+    mount(false);
     root.querySelector('.sb-close')?.focus?.();
   }
 }
@@ -496,9 +496,10 @@ function status() {
     .join('\n');
 }
 
-function mount() {
+function mount(preserveScroll = true) {
   const oldList = root.querySelector?.('.sb-wb-list');
   if (oldList) wbScroll = oldList.scrollTop;
+  const prevScroll = preserveScroll ? root.scrollTop : 0;
   root.replaceChildren();
   const shell = el('div', root);
   shell.className = 'sb-shell';
@@ -529,7 +530,7 @@ function mount() {
 
   const change = (fn, redraw = true) => {
     const now = scope();
-    if (now?.k !== k) return mount();
+    if (now?.k !== k) return mount(false);
     const a = now.c;
     fn(a, now);
     a.rev = crypto.randomUUID();
@@ -545,7 +546,7 @@ function mount() {
     if (opts.name) b.name = opts.name;
     if (opts.primary) b.className = 'sb-primary';
     b.onclick = () => {
-      if (scope()?.k !== k) return mount();
+      if (scope()?.k !== k) return mount(false);
       try {
         const r = fn(b);
         if (r && typeof r.catch === 'function')
@@ -568,7 +569,7 @@ function mount() {
     if (opts.aria) n.setAttribute('aria-label', opts.aria);
     el('span', l, label);
     n.addEventListener('change', () => {
-      if (scope()?.k !== k) return mount();
+      if (scope()?.k !== k) return mount(false);
       try {
         onChange(n.checked, n);
       } catch (e) {
@@ -624,7 +625,7 @@ function mount() {
     if (opts.aria) n.setAttribute('aria-label', opts.aria);
     if (opts.onChange) {
       n.addEventListener('change', () => {
-        if (scope()?.k !== k) return mount();
+        if (scope()?.k !== k) return mount(false);
         try {
           opts.onChange(n.value, n);
         } catch (e) {
@@ -633,7 +634,7 @@ function mount() {
       });
     } else {
       n.addEventListener('change', () => {
-        if (scope()?.k !== k) return mount();
+        if (scope()?.k !== k) return mount(false);
         const cur = scope().c;
         const prev = cur[name];
         let val;
@@ -716,7 +717,7 @@ function mount() {
     b.className = 'sb-tab' + (activeTab === idTab ? ' is-active' : '');
     b.onclick = () => {
       activeTab = idTab;
-      mount();
+      mount(false);
     };
   }
   const panel = el('div', shell);
@@ -1260,7 +1261,7 @@ function mount() {
       el('span', l, val === '跟随' ? '跟随酒馆 API' : '使用独立 API');
       n.addEventListener('change', () => {
         if (!n.checked) return;
-        if (scope()?.k !== k) return mount();
+        if (scope()?.k !== k) return mount(false);
         change((a) => {
           a.link = val;
           a.message = '连接方式已保存';
@@ -1293,7 +1294,7 @@ function mount() {
     schemeSel.value = c.scheme || '';
     if (schemeSel.value !== (c.scheme || '')) schemeSel.value = '';
     schemeSel.addEventListener('change', () => {
-      if (scope()?.k !== k) return mount();
+      if (scope()?.k !== k) return mount(false);
       const sc = readSchemes().find((v) => v.name === schemeSel.value);
       if (!sc) return;
       change((a) => {
@@ -1310,7 +1311,7 @@ function mount() {
       type: 'select',
       options: providers.map((v) => ({ value: v.id, label: v.name })),
       onChange: (val) => {
-        if (scope()?.k !== k) return mount();
+        if (scope()?.k !== k) return mount(false);
         change((a) => {
           const pr = providerById(val);
           a.provider = val;
@@ -1322,7 +1323,7 @@ function mount() {
     field(grid, 'url', 'Base URL', {
       placeholder: 'https://example.com/v1',
       onChange: (val) => {
-        if (scope()?.k !== k) return mount();
+        if (scope()?.k !== k) return mount(false);
         if (val && /[?#@]/.test(val)) return notice(k, '地址不能包含查询参数、锚点或凭据');
         change((a) => {
           a.url = val.trim();
@@ -1333,7 +1334,7 @@ function mount() {
     field(grid, 'model', '模型 ID（可手填）', {
       placeholder: '拉取模型失败也可直接输入模型 ID',
       onChange: (val) => {
-        if (scope()?.k !== k) return mount();
+        if (scope()?.k !== k) return mount(false);
         change((a) => {
           a.model = val.trim();
           a.message = '模型已保存';
@@ -1399,7 +1400,7 @@ function mount() {
     }
     models.addEventListener('change', () => {
       if (!models.value) return;
-      if (scope()?.k !== k) return mount();
+      if (scope()?.k !== k) return mount(false);
       change((a) => {
         a.model = models.value;
         a.message = '模型已保存';
@@ -1602,6 +1603,7 @@ function mount() {
 
   const newList = root.querySelector('.sb-wb-list');
   if (newList) newList.scrollTop = wbScroll;
+  root.scrollTop = prevScroll;
   if (activeTab === 'permission' && !wbTried) {
     wbTried = true;
     wbLoading = true;
@@ -1685,7 +1687,7 @@ function init() {
     epoch++;
     clear();
     clearTimeout(timer);
-    mount();
+    mount(false);
     schedule();
   });
   for (const event of ['MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED'])
@@ -1713,7 +1715,7 @@ function init() {
     if (e.key === shown) {
       epoch++;
       clear();
-      mount();
+      mount(false);
     }
   });
   window.addEventListener('pagehide', (e) => {
