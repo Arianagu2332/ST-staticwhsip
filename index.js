@@ -38,6 +38,7 @@ const ctx = () => window.SillyTavern.getContext(),
   id = 'silent-band',
   listeners = [];
 let root,
+  menuEntry,
   timer,
   epoch = 0,
   account,
@@ -1611,9 +1612,19 @@ function init() {
     return;
   account = x.accountStorage.getItem(id) || crypto.randomUUID();
   x.accountStorage.setItem(id, account);
-  root = el('div', container);
+  root = el('div', document.body);
   root.id = id;
-  root.className = 'sb-root';
+  root.className = 'sb-root sb-overlay';
+  root.hidden = true;
+  const menu = document.getElementById('extensionsMenu');
+  if (menu) {
+    menuEntry = document.createElement('div');
+    menuEntry.id = id + '-entry';
+    menuEntry.className = 'extension_container interactable';
+    menuEntry.innerHTML = '<div class="list-group-item flex-container flexGap5 interactable"><div class="fa-fw fa-solid fa-wand-magic-sparkles extensionsMenuExtensionButton"></div><span>无声频段 · 长篇导演</span></div>';
+    menuEntry.onclick = (event) => { event.preventDefault(); event.stopPropagation(); root.hidden = !root.hidden; menu.classList.remove('show'); if (!root.hidden) mount(); };
+    menu.insertBefore(menuEntry, menu.firstChild);
+  }
   window.silentBandDirectorIntercept = intercept;
   function on(name, fn) {
     const event = x.eventTypes[name];
