@@ -39,13 +39,14 @@ const ctx = () => window.SillyTavern.getContext(),
   listeners = [];
 let root,
   menuEntry,
+  menuRetryTimer,
+  menuObserver,
   timer,
   epoch = 0,
   account,
   shown,
   live = true;
 let activeTab = 'director',
-  collapsed = false,
   wbNames = [],
   wbLoading = false,
   wbTried = false,
@@ -70,6 +71,21 @@ const el = (tag, parent, text) => {
   parent.append(n);
   return n;
 };
+
+function closePanel() {
+  if (!root || root.hidden) return;
+  root.hidden = true;
+  menuEntry?.querySelector('.list-group-item')?.focus?.();
+}
+
+function togglePanel() {
+  if (!root) return;
+  root.hidden = !root.hidden;
+  if (!root.hidden) {
+    mount();
+    root.querySelector('.sb-close')?.focus?.();
+  }
+}
 
 function migrate(raw) {
   const base = initial();
@@ -484,26 +500,29 @@ function mount() {
   const oldList = root.querySelector?.('.sb-wb-list');
   if (oldList) wbScroll = oldList.scrollTop;
   root.replaceChildren();
+  const shell = el('div', root);
+  shell.className = 'sb-shell';
+  shell.setAttribute('role', 'dialog');
+  shell.setAttribute('aria-modal', 'true');
+  shell.setAttribute('aria-labelledby', 'silent-band-title');
   const s = scope();
   shown = s?.k;
 
-  const head = el('div', root);
+  const head = el('div', shell);
   head.className = 'sb-head';
   const title = el('div', head);
   title.className = 'sb-title';
-  el('strong', title, '无声频段 · 长篇导演');
+  const titleText = el('strong', title, '无声频段 · 长篇导演');
+  titleText.id = 'silent-band-title';
   el('span', title, ` v${VERSION}`).className = 'sb-ver';
-  const closeBtn = el('button', head, collapsed ? '展开' : '关闭');
+  const closeBtn = el('button', head, '关闭');
   closeBtn.type = 'button';
   closeBtn.className = 'sb-close';
-  closeBtn.setAttribute('aria-label', collapsed ? '展开面板' : '关闭面板');
-  closeBtn.onclick = () => {
-    collapsed = !collapsed;
-    mount();
-  };
+  closeBtn.setAttribute('aria-label', '关闭面板');
+  closeBtn.onclick = closePanel;
 
   if (!s) {
-    el('p', root, '请先打开聊天。');
+    el('p', shell, '请先打开聊天。');
     return;
   }
   const { k, c, x } = s;
@@ -652,7 +671,7 @@ function mount() {
   }
 
   // Header enable checkbox
-  const enableRow = el('div', root);
+  const enableRow = el('div', shell);
   enableRow.className = 'sb-enable';
   checkbox(
     enableRow,
@@ -674,13 +693,8 @@ function mount() {
       });
     },
   );
-  const statusLine = el('p', root);
+  const statusLine = el('p', shell);
   statusLine.dataset.status = '';
-
-  if (collapsed) {
-    status();
-    return;
-  }
 
   // Tabs
   const tabs = [
@@ -690,7 +704,7 @@ function mount() {
     ['api', 'API'],
     ['settings', '插件设置'],
   ];
-  const nav = el('div', root);
+  const nav = el('div', shell);
   nav.className = 'sb-tabs';
   nav.setAttribute('role', 'tablist');
   for (const [idTab, label] of tabs) {
@@ -705,7 +719,7 @@ function mount() {
       mount();
     };
   }
-  const panel = el('div', root);
+  const panel = el('div', shell);
   panel.className = 'sb-panel';
   panel.dataset.panel = activeTab;
   panel.setAttribute('role', 'tabpanel');
@@ -1616,15 +1630,35 @@ function init() {
   root.id = id;
   root.className = 'sb-root sb-overlay';
   root.hidden = true;
-  const menu = document.getElementById('extensionsMenu');
-  if (menu) {
+  function installMenuEntry() {
+    const menu = document.getElementById('extensionsMenu');
+    if (!menu) return false;
+    if (document.getElementById(id + '-entry')) return true;
     menuEntry = document.createElement('div');
     menuEntry.id = id + '-entry';
     menuEntry.className = 'extension_container interactable';
-    menuEntry.innerHTML = '<div class="list-group-item flex-container flexGap5 interactable"><div class="fa-fw fa-solid fa-wand-magic-sparkles extensionsMenuExtensionButton"></div><span>无声频段 · 长篇导演</span></div>';
-    menuEntry.onclick = (event) => { event.preventDefault(); event.stopPropagation(); root.hidden = !root.hidden; menu.classList.remove('show'); if (!root.hidden) mount(); };
+    menuEntry.innerHTML = '<div class="list-group-item flex-container flexGap5 interactable" role="button" tabindex="0"><div class="fa-fw fa-solid fa-wand-magic-sparkles extensionsMenuExtensionButton"></div><span>无声频段 · 长篇导演</span></div>';
+    const open = (event) => { event.preventDefault(); event.stopPropagation(); togglePanel(); menu.classList.remove('show'); };
+    menuEntry.onclick = open;
+    menuEntry.querySelector('.list-group-item').onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') open(event); };
     menu.insertBefore(menuEntry, menu.firstChild);
+    return true;
   }
+  installMenuEntry();
+  menuRetryTimer = window.setInterval(() => {
+    if (installMenuEntry()) { clearInterval(menuRetryTimer); menuRetryTimer = undefined; }
+  }, 500);
+  menuObserver = new MutationObserver(() => installMenuEntry());
+  menuObserver.observe(document.body, { childList: true, subtree: true });
+  listeners.push(() => {
+    if (menuRetryTimer) clearInterval(menuRetryTimer);
+    menuObserver?.disconnect();
+    document.getElementById(id + '-entry')?.remove();
+  });
+  root.addEventListener('click', (event) => { if (event.target === root) closePanel(); });
+  const onEscape = (event) => { if (event.key === 'Escape' && !root.hidden) closePanel(); };
+  document.addEventListener('keydown', onEscape);
+  listeners.push(() => document.removeEventListener('keydown', onEscape));
   window.silentBandDirectorIntercept = intercept;
   function on(name, fn) {
     const event = x.eventTypes[name];
