@@ -1628,6 +1628,17 @@ function init() {
     return;
   account = x.accountStorage.getItem(id) || crypto.randomUUID();
   x.accountStorage.setItem(id, account);
+  // 界面字体（TsangerYuYangT W03）：style.css 里已有 @import，但字体 CDN 会对带本地
+  // Referer 的请求返回 204，这里再以 no-referrer 挂一份只含 @font-face 的样式表确保生效；
+  // 加载失败时由 CSS 字体栈自动回退系统字体，不影响功能。
+  if (!document.getElementById(id + '-font')) {
+    const fontLink = document.createElement('link');
+    fontLink.id = id + '-font';
+    fontLink.rel = 'stylesheet';
+    fontLink.href = 'https://fontsapi.zeoseven.com/476/main/result.css';
+    fontLink.referrerPolicy = 'no-referrer';
+    document.head.appendChild(fontLink);
+  }
   root = el('div', document.body);
   root.id = id;
   root.className = 'sb-root sb-overlay';

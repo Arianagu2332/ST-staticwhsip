@@ -1,270 +1,806 @@
-#silent-band {
-  --sb-accent: #dbbd87;
-  --sb-bg: #191c21;
-  --sb-card: #20252c;
-  --sb-input: #272d35;
-  --sb-line: #ffffff26;
-  --sb-text: #ede7dc;
-  --sb-muted: #b9c0c8;
-  --sb-danger: #f0a48f;
-  --sb-ok: #9fd6a8;
-  margin: 8px 0;
-  padding: 10px 12px;
-  border: 1px solid #96836080;
-  border-radius: 10px;
-  background: var(--sb-bg);
-  color: var(--sb-text);
-  font: 14px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
+/* 无声频段 · 长篇导演 — 日式动漫 / 赛璐璐漫画界面
+   设计要点：清晰墨线轮廓、平涂色块、硬边投影、少量网点装饰、静态无动画依赖。
+   注意：浮层是独立悬浮窗，不铺遮罩、不引用任何图片资源。
+   字体 TsangerYuYangT W03 由 index.js 以 no-referrer 链接加载（字体 CDN 会拦截带 127.0.0.1
+   Referer 的请求返回 204），这里只声明字体栈，加载失败时自动回退系统字体。 */
+
+#silent-band.sb-overlay[hidden] { display: none !important; }
+
+#silent-band.sb-overlay {
+  /* —— 色板（赛璐璐平涂） —— */
+  --sb-ink: #2d2a3e;
+  --sb-ink-soft: #5b5570;
+  --sb-ink-mute: #6e6884;
+  --sb-paper: #fff9ee;
+  --sb-card: #ffffff;
+  --sb-cream: #fff3dc;
+  --sb-pink: #ff8fa8;
+  --sb-pink-deep: #e25c86;
+  --sb-pink-soft: #ffe3ec;
+  --sb-sky: #7dd3f5;
+  --sb-sky-soft: #e2f5ff;
+  --sb-sun: #ffe27a;
+  --sb-sun-soft: #fff4c9;
+  --sb-mint: #7fe0bd;
+  --sb-mint-soft: #e0f8ef;
+  --sb-danger: #c93a46;
+  --sb-ok: #1b7a5c;
+  --sb-line: #2d2a3e;
+  --sb-shadow: 2px 2px 0 var(--sb-ink);
+
+  /* 悬浮窗定位：用 vw/vh 显式定尺寸与居中，避免宿主给 html 设 transform/perspective
+     后 position:fixed + inset:0 被按 0 高度容器计算而塌陷（Luker 桌面端问题）。 */
+  position: fixed;
+  top: 50vh;
+  top: 50dvh;
+  left: 50vw;
+  z-index: 10050;
+  display: block;
+  box-sizing: border-box;
+  width: min(960px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: 0;
+  padding: clamp(16px, 2.4vw, 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  transform: translate(-50%, -50%);
+  border: 3px solid var(--sb-ink);
+  border-radius: 26px;
+  background-color: var(--sb-paper);
+  box-shadow: 8px 8px 0 var(--sb-ink), 0 22px 44px rgba(45, 42, 62, 0.22);
+  color: var(--sb-ink);
+  font: normal 14px/1.65 "TsangerYuYangT W03", "LXGW WenKai", "Klee One", "Hiragino Maru Gothic ProN",
+    "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-weight: normal;
   overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sb-pink) transparent;
 }
+
+#silent-band,
+#silent-band * {
+  box-sizing: border-box;
+}
+
+#silent-band.sb-overlay::-webkit-scrollbar,
+#silent-band .sb-wb-list::-webkit-scrollbar,
+#silent-band pre::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+#silent-band.sb-overlay::-webkit-scrollbar-thumb,
+#silent-band .sb-wb-list::-webkit-scrollbar-thumb,
+#silent-band pre::-webkit-scrollbar-thumb {
+  background: var(--sb-pink);
+  border: 2px solid var(--sb-ink);
+  border-radius: 999px;
+}
+#silent-band.sb-overlay::-webkit-scrollbar-track,
+#silent-band .sb-wb-list::-webkit-scrollbar-track,
+#silent-band pre::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ————————————————— 顶部标题栏 ————————————————— */
 #silent-band .sb-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-bottom: 4px;
+  gap: 10px;
+  padding: 2px 2px 13px;
+  border-bottom: 2px dashed rgba(45, 42, 62, 0.28);
 }
 #silent-band .sb-title {
   flex: 1 1 auto;
-  color: var(--sb-accent);
-  font-weight: 650;
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 6px 9px;
+  color: var(--sb-ink);
+  font-weight: normal;
+}
+#silent-band .sb-title::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  border: 2.5px solid var(--sb-ink);
+  border-radius: 3px;
+  background: var(--sb-pink);
+  transform: rotate(45deg);
+  box-shadow: 2px 2px 0 rgba(45, 42, 62, 0.25);
+}
+#silent-band .sb-title > strong {
+  padding: 0 3px 2px;
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: 0.6px;
+  font-weight: 700;
+  background: linear-gradient(
+    transparent 66%,
+    var(--sb-pink-soft) 66%,
+    var(--sb-pink-soft) 96%,
+    transparent 96%
+  );
 }
 #silent-band .sb-ver {
-  font-size: 12px;
-  color: var(--sb-muted);
-  font-weight: 400;
+  flex: 0 0 auto;
+  padding: 1px 9px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 999px;
+  background: var(--sb-sun);
+  color: var(--sb-ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  box-shadow: 1.5px 1.5px 0 var(--sb-ink);
+  white-space: nowrap;
 }
 #silent-band .sb-close {
   flex: 0 0 auto;
+  margin: 0;
+  background: var(--sb-sun);
 }
+#silent-band .sb-close:hover {
+  background: #ffeb9c;
+}
+
+/* ————————————————— 启用开关条 ————————————————— */
 #silent-band .sb-enable {
-  margin: 2px 0 6px;
+  position: relative;
+  margin: 14px 0 8px;
+  padding: 9px 14px;
+  overflow: hidden;
+  border: 2.5px solid var(--sb-ink);
+  border-radius: 14px;
+  background: var(--sb-sun-soft);
+  box-shadow: 3px 3px 0 var(--sb-ink);
 }
+#silent-band .sb-enable::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 84px;
+  background-image: radial-gradient(var(--sb-ink) 1.6px, transparent 1.7px);
+  background-size: 10px 10px;
+  opacity: 0.16;
+  pointer-events: none;
+}
+#silent-band .sb-enable > label.sb-check {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  margin: 0;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+#silent-band .sb-enable > label.sb-check > span {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+/* ————————————————— 状态纸条 ————————————————— */
+#silent-band p[data-status] {
+  margin: 10px 0 4px;
+  padding: 8px 12px 8px 14px;
+  border: 2px solid var(--sb-ink);
+  border-left: 6px solid var(--sb-pink);
+  border-radius: 12px;
+  background: var(--sb-card);
+  color: var(--sb-ink);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+/* ————————————————— 页签（章节编号胶囊） ————————————————— */
 #silent-band .sb-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--sb-line);
-  margin: 4px 0 8px;
-  padding-bottom: 6px;
+  gap: 8px;
+  margin: 14px 0 14px;
+  padding: 0;
+  border: 0;
+  counter-reset: sb-tab;
 }
 #silent-band .sb-tab {
+  counter-increment: sb-tab;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 38px;
   margin: 0;
-  background: transparent;
-  border: 1px solid transparent;
-  padding: 5px 9px;
-  border-radius: 6px;
-  color: var(--sb-muted);
+  padding: 6px 14px 6px 9px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 999px;
+  background: var(--sb-card);
+  color: var(--sb-ink-soft);
+  font: inherit;
+  font-weight: normal;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--sb-shadow);
+  cursor: pointer;
+  transition: transform 0.13s ease, box-shadow 0.13s ease, background 0.13s ease;
+}
+#silent-band .sb-tab::before {
+  content: counter(sb-tab, decimal-leading-zero);
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  border: 1.5px solid var(--sb-ink);
+  border-radius: 7px;
+  background: var(--sb-pink-soft);
+  color: var(--sb-ink);
+  font-size: 10px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+#silent-band .sb-tab:hover {
+  background: var(--sb-sky-soft);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sb-ink);
+}
+#silent-band .sb-tab:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--sb-ink);
 }
 #silent-band .sb-tab.is-active {
-  color: var(--sb-accent);
-  border-color: var(--sb-accent);
-  background: #dbbd8714;
+  background: var(--sb-pink);
+  color: var(--sb-ink);
+  font-weight: 700;
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sb-ink);
 }
+#silent-band .sb-tab.is-active::before {
+  background: var(--sb-card);
+}
+
+/* ————————————————— 面板与标题层级 ————————————————— */
 #silent-band .sb-panel {
-  padding: 2px 0 4px;
+  padding: 2px 2px 6px;
 }
 #silent-band h3,
 #silent-band h4,
 #silent-band h5 {
-  margin: 10px 0 4px;
-  color: var(--sb-accent);
-  font-size: 14px;
+  font-weight: 700;
+  color: var(--sb-ink);
 }
 #silent-band h3 {
-  font-size: 15px;
-}
-#silent-band h5 {
-  color: var(--sb-text);
-  font-size: 13px;
-}
-#silent-band details {
-  border-top: 1px solid var(--sb-line);
-  margin-top: 8px;
-  padding: 4px 0;
-}
-#silent-band summary {
-  cursor: pointer;
-  color: var(--sb-accent);
-  font-weight: 600;
-  padding: 5px 0;
-}
-#silent-band .sb-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 2px 12px;
-  align-items: start;
-}
-#silent-band label.sb-field {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 6px 0;
-  width: 100%;
+  align-items: center;
+  gap: 9px;
+  margin: 4px 0 12px;
+  font-size: 17px;
+  letter-spacing: 0.4px;
 }
-#silent-band .sb-label {
-  font-size: 13px;
-  color: var(--sb-muted);
+#silent-band h3::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 3px;
+  background: var(--sb-pink);
+  transform: rotate(45deg);
 }
-#silent-band label.sb-check,
-#silent-band label.sb-radio {
+#silent-band h4 {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 18px 0 8px;
+  font-size: 15px;
+  letter-spacing: 0.2px;
+}
+#silent-band h4::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 5px;
+  height: 15px;
+  border: 1.5px solid var(--sb-ink);
+  border-radius: 3px;
+  background: var(--sb-sky);
+}
+#silent-band h5 {
+  margin: 12px 0 6px;
+  font-size: 13.5px;
+  color: var(--sb-ink-soft);
+}
+
+/* ————————————————— 折叠区 ————————————————— */
+#silent-band details {
+  margin: 10px 0;
+  padding: 0 12px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 14px;
+  background: var(--sb-card);
+  box-shadow: 2px 2px 0 rgba(45, 42, 62, 0.18);
+}
+#silent-band details details {
+  margin: 8px 0;
+  padding: 0 10px;
+  border-width: 1.5px;
+  border-radius: 11px;
+  background: var(--sb-cream);
+  box-shadow: none;
+}
+#silent-band summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  color: var(--sb-ink);
+  font-weight: 700;
   cursor: pointer;
-  min-height: 34px;
-  padding: 3px 6px;
-  margin: 2px 0;
-  border-radius: 6px;
-  flex-wrap: nowrap;
-  justify-content: flex-start;
-  text-align: left;
+  list-style: none;
 }
-#silent-band label.sb-check:hover,
-#silent-band label.sb-radio:hover {
-  background: #ffffff0c;
+#silent-band summary::-webkit-details-marker {
+  display: none;
 }
-#silent-band label.sb-check:has(input:checked) {
-  color: var(--sb-accent);
+#silent-band summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 7px solid var(--sb-pink-deep);
+  transition: transform 0.15s ease;
 }
-#silent-band input[type='checkbox'],
-#silent-band input[type='radio'] {
-  appearance: auto !important;
-  -webkit-appearance: checkbox;
-  accent-color: var(--sb-accent);
+#silent-band details[open] > summary {
+  border-bottom: 1.5px dashed rgba(45, 42, 62, 0.22);
+  margin-bottom: 4px;
+}
+#silent-band details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+/* ————————————————— 表单 ————————————————— */
+#silent-band .sb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 2px 14px;
+  align-items: start;
+}
+#silent-band label.sb-field,
+#silent-band div.sb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin: 8px 0;
+}
+#silent-band div.sb-field {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#silent-band div.sb-field > input {
+  flex: 1 1 170px;
+  width: auto;
+}
+#silent-band div.sb-field > button {
+  margin: 0;
+}
+#silent-band .sb-label {
+  color: var(--sb-ink-soft);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+#silent-band :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 11px;
+  background: var(--sb-card);
+  color: var(--sb-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: 2px 2px 0 rgba(45, 42, 62, 0.18);
+  transition: border-color 0.13s ease, box-shadow 0.13s ease, background 0.13s ease;
+}
+#silent-band textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+#silent-band select {
   cursor: pointer;
+}
+#silent-band input::placeholder,
+#silent-band textarea::placeholder {
+  color: #9a94aa;
+}
+#silent-band :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):hover {
+  background: #fffdf8;
+}
+#silent-band :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus {
+  outline: none;
+  border-color: var(--sb-pink-deep);
+  box-shadow: 3px 3px 0 var(--sb-pink);
+}
+#silent-band input[type="number"] {
+  width: 128px;
+}
+#silent-band input[type="password"] {
+  letter-spacing: 1px;
+}
+
+/* 复选框 / 单选框：自绘墨线方框，勾选用标签上的静态 CSS 对勾（无图片、无 SVG） */
+#silent-band input[type="checkbox"],
+#silent-band input[type="radio"] {
+  appearance: none !important;
+  -webkit-appearance: none !important;
   display: inline-block !important;
   flex: 0 0 auto;
   width: 20px !important;
   height: 20px !important;
   min-width: 20px;
+  margin: 0 !important;
+  padding: 0 !important;
   opacity: 1 !important;
   position: static !important;
   pointer-events: auto !important;
-  padding: 0;
-  margin: 0;
   visibility: visible !important;
+  border: 2px solid var(--sb-ink);
+  border-radius: 6px;
+  background: var(--sb-card);
+  box-shadow: 1.5px 1.5px 0 rgba(45, 42, 62, 0.4);
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
 }
-#silent-band input[type='radio'] {
-  -webkit-appearance: radio;
+#silent-band input[type="checkbox"]:checked {
+  background: var(--sb-pink);
+}
+#silent-band input[type="radio"] {
   border-radius: 50%;
 }
+#silent-band input[type="radio"]:checked {
+  background: radial-gradient(circle at 50% 50%, var(--sb-ink) 0 3.2px, var(--sb-pink) 3.6px 100%);
+}
+#silent-band input[type="checkbox"]:active,
+#silent-band input[type="radio"]:active {
+  transform: translate(1px, 1px);
+  box-shadow: none;
+}
+#silent-band input[type="checkbox"]:focus-visible,
+#silent-band input[type="radio"]:focus-visible {
+  outline: 3px solid var(--sb-sky);
+  outline-offset: 2px;
+}
+
+#silent-band label.sb-check,
+#silent-band label.sb-radio {
+  --sb-check-pad: 10px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  min-height: 38px;
+  margin: 3px 0;
+  padding: 6px 10px;
+  border: 2px solid transparent;
+  border-radius: 11px;
+  color: var(--sb-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
+}
+#silent-band label.sb-check {
+  padding-left: var(--sb-check-pad);
+}
+#silent-band label.sb-check:hover,
+#silent-band label.sb-radio:hover {
+  background: var(--sb-sky-soft);
+}
+#silent-band label.sb-check::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--sb-check-pad) + 6px);
+  top: 50%;
+  width: 6px;
+  height: 11px;
+  border-right: 2.5px solid var(--sb-ink);
+  border-bottom: 2.5px solid var(--sb-ink);
+  transform: translateY(-58%) rotate(40deg);
+  opacity: 0;
+  pointer-events: none;
+}
+#silent-band label.sb-check:has(> input:checked)::after {
+  opacity: 1;
+}
+
+/* 标签芯片 */
 #silent-band .sb-tags,
 #silent-band .sb-checks,
 #silent-band .sb-radios {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: 8px;
+  margin: 6px 0 8px;
 }
+#silent-band .sb-tags label.sb-check {
+  margin: 0;
+  min-height: 36px;
+  padding: 5px 13px 5px 10px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 999px;
+  background: var(--sb-card);
+  font-size: 13px;
+  box-shadow: var(--sb-shadow);
+}
+#silent-band .sb-tags label.sb-check:hover {
+  background: var(--sb-sky-soft);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sb-ink);
+}
+#silent-band .sb-tags label.sb-check:has(input:checked) {
+  background: var(--sb-pink);
+  font-weight: 700;
+}
+#silent-band .sb-tags label.sb-check:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--sb-ink);
+}
+
+/* 授权项卡片网格 */
+#silent-band .sb-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+#silent-band .sb-checks label.sb-check {
+  margin: 0;
+  min-height: 42px;
+  border: 2px solid var(--sb-ink);
+  background: var(--sb-card);
+  box-shadow: var(--sb-shadow);
+}
+#silent-band .sb-checks label.sb-check:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sb-ink);
+}
+#silent-band .sb-checks label.sb-check:has(input:checked) {
+  background: var(--sb-pink-soft);
+}
+#silent-band .sb-checks label.sb-check:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--sb-ink);
+}
+
+/* 连接方式单选卡片 */
 #silent-band .sb-radios {
-  margin: 6px 0;
+  gap: 10px;
+  margin: 8px 0 12px;
 }
-#silent-band :is(button, input, textarea, select) {
-  background: var(--sb-input);
-  color: inherit;
-  border: 1px solid #ffffff36;
-  padding: 6px;
-  border-radius: 6px;
-  max-width: 100%;
-  font: inherit;
-  box-sizing: border-box;
+#silent-band .sb-radios label.sb-radio {
+  margin: 0;
+  min-height: 42px;
+  padding: 6px 14px 6px 10px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 999px;
+  background: var(--sb-card);
+  box-shadow: var(--sb-shadow);
 }
-#silent-band input[type='checkbox'],
-#silent-band input[type='radio'] {
-  border: none;
-  background: transparent;
-  padding: 0;
+#silent-band .sb-radios label.sb-radio:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sb-ink);
 }
+#silent-band .sb-radios label.sb-radio:has(input:checked) {
+  background: var(--sb-sky-soft);
+  font-weight: 700;
+}
+
+/* ————————————————— 按钮（硬边投影 + 按压回弹） ————————————————— */
 #silent-band button {
+  box-sizing: border-box;
+  margin: 3px 6px 3px 0;
+  min-height: 36px;
+  padding: 7px 15px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 999px;
+  background: var(--sb-card);
+  color: var(--sb-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  box-shadow: var(--sb-shadow);
   cursor: pointer;
-  margin: 3px 5px 3px 0;
+  transition: transform 0.13s ease, box-shadow 0.13s ease, background 0.13s ease;
 }
 #silent-band button:hover {
-  border-color: var(--sb-accent);
+  background: var(--sb-sky-soft);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sb-ink);
+}
+#silent-band button:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--sb-ink);
+}
+#silent-band button:focus-visible {
+  outline: 3px solid var(--sb-sky);
+  outline-offset: 2px;
 }
 #silent-band button.sb-primary {
-  color: var(--sb-accent);
-  border-color: var(--sb-accent);
-  font-weight: 600;
-  padding: 7px 14px;
+  padding: 9px 22px;
+  border-color: var(--sb-ink);
+  background: var(--sb-pink);
+  color: var(--sb-ink);
+  font-size: 14.5px;
+  box-shadow: 3px 3px 0 var(--sb-ink);
+}
+#silent-band button.sb-primary:hover {
+  background: #ff9fb5;
+}
+#silent-band .sb-close,
+#silent-band button.sb-tab {
+  margin: 0;
 }
 #silent-band .sb-start {
-  margin: 10px 0 4px;
+  margin: 14px 0 6px;
   text-align: center;
 }
 #silent-band .sb-start button {
-  min-width: 140px;
+  min-width: 180px;
   margin: 0;
 }
 #silent-band .sb-btn-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
+  margin: 8px 0;
 }
-#silent-band input[type='number'] {
-  width: 110px;
-}
-#silent-band input[type='password'] {
-  width: 100%;
-  letter-spacing: 1px;
+#silent-band .sb-btn-row > button {
+  margin: 0;
 }
 #silent-band [hidden] {
   display: none !important;
 }
-#silent-band textarea {
-  width: 100%;
-  min-height: 60px;
-  resize: vertical;
-}
-#silent-band pre {
-  white-space: pre-wrap;
-  max-height: 40vh;
-  overflow: auto;
-  background: #10151b;
-  padding: 9px;
-  border-radius: 6px;
-  font: 12.5px/1.6 ui-monospace, Consolas, monospace;
-  word-break: break-word;
-  margin: 5px 0;
-}
+
+/* ————————————————— 文本与状态 ————————————————— */
 #silent-band p {
-  font-size: 13px;
-  color: #c2c8cf;
   margin: 6px 0;
+  color: var(--sb-ink-soft);
+  font-size: 13.5px;
+  line-height: 1.65;
   white-space: pre-line;
 }
 #silent-band .sb-small {
-  font-size: 12px;
-  color: var(--sb-muted);
+  color: var(--sb-ink-mute);
+  font-size: 12.5px;
+  line-height: 1.6;
   white-space: pre-line;
+}
+#silent-band .sb-hint {
+  min-height: 1em;
+  margin: 6px 0;
+  color: var(--sb-ink-mute);
+  font-size: 12.5px;
 }
 #silent-band .sb-warn {
   color: var(--sb-danger);
+  font-weight: 700;
 }
 #silent-band .sb-ok {
   color: var(--sb-ok);
+  font-weight: 700;
 }
-#silent-band .sb-hint {
-  font-size: 12.5px;
-  min-height: 1em;
-  color: var(--sb-muted);
+#silent-band strong {
+  font-weight: 700;
 }
-#silent-band .sb-wb-list {
-  max-height: 190px;
+
+#silent-band pre {
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  max-height: 40vh;
   overflow: auto;
-  border: 1px solid var(--sb-line);
-  border-radius: 6px;
-  padding: 4px 8px;
-  background: #14181d;
-  margin: 6px 0;
+  border: 2px solid var(--sb-ink);
+  border-radius: 12px;
+  background: var(--sb-ink);
+  color: #fff4dd;
+  font: 12.5px/1.65 ui-monospace, "Cascadia Code", Consolas, "Courier New", monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  scrollbar-width: thin;
+}
+
+/* ————————————————— 控制台信息卡 ————————————————— */
+#silent-band .sb-kv {
+  margin: 8px 0 12px;
+  padding: 4px 14px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 16px;
+  background: var(--sb-card);
+  box-shadow: 3px 3px 0 rgba(45, 42, 62, 0.2);
+}
+#silent-band .sb-kv-row {
+  display: flex;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1.5px dashed rgba(45, 42, 62, 0.22);
+  font-size: 13px;
+}
+#silent-band .sb-kv-row:last-child {
+  border-bottom: 0;
+}
+#silent-band .sb-k {
+  flex: 0 0 118px;
+  align-self: flex-start;
+  color: var(--sb-ink);
+  font-weight: 700;
+}
+#silent-band .sb-v {
+  flex: 1 1 auto;
+  color: var(--sb-ink-soft);
+  white-space: pre-line;
+}
+
+#silent-band .sb-line,
+#silent-band .sb-event {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 2px solid var(--sb-ink);
+  border-radius: 14px;
+  background: var(--sb-card);
+  box-shadow: 2px 2px 0 rgba(45, 42, 62, 0.2);
+}
+#silent-band .sb-line {
+  border-left: 6px solid var(--sb-sky);
+}
+#silent-band .sb-event {
+  border-left: 6px solid var(--sb-pink);
+  background: #fffdf7;
+}
+#silent-band .sb-line-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#silent-band .sb-line-top > button {
+  margin: 0;
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 12px;
+}
+#silent-band .sb-line-body {
+  margin: 4px 0 0;
+  color: var(--sb-ink-soft);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+/* ————————————————— 世界书列表 ————————————————— */
+#silent-band .sb-wb-list {
+  max-height: 220px;
+  margin: 8px 0 10px;
+  padding: 6px 12px;
+  overflow: auto;
+  border: 2px solid var(--sb-ink);
+  border-radius: 14px;
+  background: var(--sb-card);
+  box-shadow: inset 0 2px 0 rgba(45, 42, 62, 0.04);
+  scrollbar-width: thin;
 }
 #silent-band .sb-wb-book {
-  border-bottom: 1px dashed var(--sb-line);
-  padding: 2px 0 4px;
+  padding: 6px 0;
+  border-bottom: 1.5px dashed rgba(45, 42, 62, 0.25);
 }
 #silent-band .sb-wb-book:last-child {
   border-bottom: 0;
@@ -272,131 +808,143 @@
 #silent-band .sb-wb-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
-#silent-band .sb-wb-head label.sb-check {
+#silent-band .sb-wb-head > label.sb-check {
   flex: 1 1 auto;
+  margin: 0;
+}
+#silent-band .sb-wb-head > button {
+  margin: 0;
+  min-height: 30px;
+  padding: 4px 11px;
+  font-size: 12px;
 }
 #silent-band .sb-wb-entries {
-  margin: 2px 0 4px 10px;
-  padding-left: 8px;
-  border-left: 2px solid var(--sb-line);
+  margin: 4px 0 4px 12px;
+  padding-left: 10px;
+  border-left: 2px dashed var(--sb-pink-deep);
 }
 #silent-band .sb-wb-entries label.sb-check {
+  min-height: 30px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  color: var(--sb-ink-soft);
   font-size: 12.5px;
-  min-height: 28px;
-  color: var(--sb-muted);
   white-space: normal;
 }
-#silent-band .sb-kv {
-  border: 1px solid var(--sb-line);
-  border-radius: 6px;
-  padding: 4px 8px;
-  background: #14181d;
-}
-#silent-band .sb-kv-row {
-  display: flex;
-  gap: 8px;
-  padding: 3px 0;
-  border-bottom: 1px dashed var(--sb-line);
-  font-size: 13px;
-}
-#silent-band .sb-kv-row:last-child {
-  border-bottom: 0;
-}
-#silent-band .sb-k {
-  flex: 0 0 108px;
-  color: var(--sb-accent);
-}
-#silent-band .sb-v {
-  flex: 1 1 auto;
-  white-space: pre-line;
-}
-#silent-band .sb-line,
-#silent-band .sb-event {
-  border: 1px solid var(--sb-line);
-  border-radius: 6px;
-  padding: 5px 8px;
-  margin: 5px 0;
-  background: #14181d;
-}
-#silent-band .sb-line-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-#silent-band .sb-line-body {
-  margin: 3px 0 0;
+#silent-band .sb-wb-entries p {
+  margin: 6px 0;
   font-size: 12.5px;
-  white-space: pre-line;
-}
-#silent-band .sb-tab button,
-#silent-band button.sb-tab {
-  flex: 0 0 auto;
 }
 
+/* ————————————————— 入口 ————————————————— */
+#silent-band-entry {
+  cursor: pointer;
+}
+
+/* ————————————————— 窄屏 ————————————————— */
 @media (max-width: 640px) {
-  #silent-band {
-    padding: 8px;
+  #silent-band.sb-overlay {
+    width: calc(100vw - 12px);
+    max-height: calc(100vh - 12px);
+    max-height: calc(100dvh - 12px);
+    padding: 13px;
+    border-radius: 20px;
+    box-shadow: 4px 4px 0 var(--sb-ink), 0 12px 26px rgba(45, 42, 62, 0.2);
+    font-size: 13.5px;
+  }
+  #silent-band .sb-head {
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+  #silent-band .sb-title {
+    gap: 4px 5px;
+  }
+  #silent-band .sb-title::before {
+    width: 10px;
+    height: 10px;
+    border-width: 2px;
+  }
+  #silent-band .sb-title > strong {
+    padding: 0 1px 2px;
+    font-size: 15px;
+    letter-spacing: 0;
+  }
+  #silent-band .sb-ver {
+    padding: 1px 6px;
+    font-size: 10px;
+    box-shadow: 1px 1px 0 var(--sb-ink);
+  }
+  #silent-band .sb-close {
+    min-height: 34px;
+    padding: 6px 12px;
     font-size: 13px;
   }
   #silent-band .sb-tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    margin: 10px 0 12px;
+  }
+  #silent-band .sb-tab {
+    min-height: 36px;
+    padding: 5px 10px 5px 7px;
+    font-size: 12.5px;
+  }
+  #silent-band .sb-enable {
+    margin-top: 10px;
+    padding: 8px 11px;
+  }
+  #silent-band .sb-enable::after {
+    width: 56px;
   }
   #silent-band .sb-grid {
     grid-template-columns: 1fr;
   }
+  #silent-band .sb-checks {
+    grid-template-columns: 1fr;
+  }
   #silent-band .sb-kv-row {
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
   }
   #silent-band .sb-k {
     flex: none;
   }
   #silent-band .sb-wb-list {
-    max-height: 230px;
+    max-height: 240px;
   }
   #silent-band .sb-start button {
     width: 100%;
   }
+  #silent-band details {
+    padding: 0 10px;
+  }
+  #silent-band .sb-line,
+  #silent-band .sb-event {
+    padding: 8px 10px;
+  }
 }
 
-/* 悬浮窗：只有窗口本身覆盖在聊天界面上，周围不铺遮罩也不拦截宿主交互。
-   用 vw/vh 显式定尺寸与居中，避免宿主给 html 设 transform/perspective 后
-   position:fixed + inset:0 被按 0 高度容器计算而塌陷。 */
-#silent-band.sb-overlay[hidden] { display:none !important; }
-#silent-band.sb-overlay { position:fixed; top:50vh; top:50dvh; left:50vw; z-index:10050; display:block; box-sizing:border-box; width:min(960px,calc(100vw - 32px)); max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); margin:0; padding:clamp(14px,2.4vw,26px); overflow:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; transform:translate(-50%,-50%); border:1px solid rgba(249,168,212,.55); border-radius:32px; background:#fffafd; box-shadow:0 18px 50px rgba(126,80,105,.22),0 3px 12px rgba(167,139,250,.12); color:#594d5e; font:14px/1.6 Nunito,'Segoe UI','PingFang SC','Microsoft YaHei',system-ui,sans-serif; overflow-wrap:anywhere; }
-#silent-band.sb-overlay .sb-shell { width:100%; box-sizing:border-box; margin:0; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; overflow:visible; }
-#silent-band.sb-overlay .sb-head,#silent-band.sb-overlay .sb-panel,#silent-band.sb-overlay .sb-enable,#silent-band.sb-overlay .sb-tabs { background:rgba(255,255,255,.58); border-color:rgba(249,168,212,.30); box-shadow:none; backdrop-filter:none; }
-#silent-band.sb-overlay .sb-head { padding:4px 4px 14px; border-width:0 0 1px; border-radius:0; }
-#silent-band.sb-overlay .sb-title { color:#c94f8c; font-weight:750; }
-#silent-band.sb-overlay .sb-ver,#silent-band.sb-overlay .sb-small,#silent-band.sb-overlay .sb-hint { color:#8d8290; }
-#silent-band.sb-overlay .sb-close,#silent-band.sb-overlay button { min-height:40px; border:1px solid rgba(249,168,212,.42); border-radius:999px; background:rgba(255,255,255,.76); color:#6d596b; transition:transform .16s ease,background .16s ease,border-color .16s ease; }
-#silent-band.sb-overlay .sb-close { min-width:40px; padding:7px 12px; }
-#silent-band.sb-overlay button:hover { transform:scale(1.04); border-color:#f9a8d4; background:#fff1f8; }
-#silent-band.sb-overlay button:active { transform:scale(.96); }
-#silent-band.sb-overlay .sb-primary { border-color:#f9a8d4; background:#f9a8d4; color:#6b3152; box-shadow:0 5px 14px rgba(249,168,212,.24); }
-#silent-band.sb-overlay .sb-enable { margin:14px 0 10px; padding:12px 14px; border:1px solid rgba(249,168,212,.26); border-radius:20px; }
-#silent-band.sb-overlay .sb-tabs { gap:7px; margin:8px 0 12px; padding:4px; border:0; border-radius:18px; background:rgba(249,168,212,.12); }
-#silent-band.sb-overlay .sb-tab { border:0; color:#8d6a82; }
-#silent-band.sb-overlay .sb-tab.is-active { background:#f9a8d4; color:#6b3152; box-shadow:0 4px 10px rgba(249,168,212,.18); }
-#silent-band.sb-overlay .sb-panel { padding:14px 4px 4px; border:0; border-radius:0; }
-#silent-band.sb-overlay input,#silent-band.sb-overlay select,#silent-band.sb-overlay textarea { border:1px solid rgba(167,139,250,.28); border-radius:16px; background:rgba(255,255,255,.86); color:#594d5e; box-shadow:0 2px 8px rgba(167,139,250,.07); }
-#silent-band.sb-overlay input:focus,#silent-band.sb-overlay select:focus,#silent-band.sb-overlay textarea:focus,#silent-band.sb-overlay button:focus-visible { outline:3px solid rgba(103,232,249,.38); outline-offset:2px; }
-#silent-band.sb-overlay input[type='checkbox'] { accent-color:#c94f8c; }
-#silent-band.sb-overlay p { color:#756978; }
-#silent-band.sb-overlay .sb-wb-list,#silent-band.sb-overlay .sb-kv,#silent-band.sb-overlay .sb-line,#silent-band.sb-overlay .sb-event { border-color:rgba(249,168,212,.28); border-radius:18px; background:rgba(255,255,255,.60); }
-#silent-band.sb-overlay pre { background:rgba(89,77,94,.08); color:#594d5e; border-radius:16px; }
-#silent-band.sb-overlay .sb-wb-entries { border-left-color:rgba(167,139,250,.35); }
-#silent-band.sb-overlay .sb-k { color:#a05b83; }
-#silent-band.sb-overlay .sb-warn { color:#b76848; }
-#silent-band.sb-overlay .sb-ok { color:#43856f; }
-#silent-band-entry { cursor:pointer; }
-@media (max-width:640px) { #silent-band.sb-overlay { width:calc(100vw - 16px); max-height:calc(100vh - 16px); max-height:calc(100dvh - 16px); padding:14px; border-radius:24px; } #silent-band.sb-overlay .sb-grid { grid-template-columns:1fr; } #silent-band.sb-overlay .sb-tabs { overflow-x:auto; flex-wrap:nowrap; scrollbar-width:thin; } #silent-band.sb-overlay .sb-tab { min-height:44px; white-space:nowrap; } }
-@media (prefers-reduced-motion:reduce) { #silent-band.sb-overlay button { transition:none; } }
-
+@media (prefers-reduced-motion: reduce) {
+  #silent-band.sb-overlay *,
+  #silent-band.sb-overlay *::before,
+  #silent-band.sb-overlay *::after {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  #silent-band button:hover,
+  #silent-band button:active,
+  #silent-band .sb-tab:hover,
+  #silent-band .sb-tab:active,
+  #silent-band .sb-tab.is-active,
+  #silent-band .sb-tags label.sb-check:hover,
+  #silent-band .sb-tags label.sb-check:active,
+  #silent-band .sb-checks label.sb-check:hover,
+  #silent-band .sb-checks label.sb-check:active,
+  #silent-band .sb-radios label.sb-radio:hover,
+  #silent-band input[type="checkbox"]:active,
+  #silent-band input[type="radio"]:active {
+    transform: none;
+  }
+}
