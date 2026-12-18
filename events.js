@@ -72,7 +72,7 @@ export function candidates(x, lines, budget) {
     rejected = [];
   if (x.hint != null) rejected.push('旧版自由提示已拒绝');
   for (const e of (Array.isArray(x.events) ? x.events : []).slice(0, 3)) {
-    if (!validEvent(e)) rejected.push(候选 ：字段无效、越权（心理/命令/泄密）或含不允许的字段);
+    if (!validEvent(e)) rejected.push(`候选 ${e?.id || '?'}：字段无效、越权（心理/命令/泄密）或含不允许的字段`);
     else if (!live.has(lines.get(e.id)?.status) || lines.get(e.id)?.pending)
       rejected.push('故事线不可用或待核实');
     else if (events.length < Math.min(3, Math.floor(budget / 300))) events.push({ spec: e, left: 1 });
