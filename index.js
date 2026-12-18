@@ -1,9 +1,10 @@
-import { pause, resume, invalidate } from './events.js';
+import { pause, resume, invalidate, reopenLine } from './events.js';
 import {
   reconcileSources,
   initial,
   defaults,
   genres,
+  styleTags,
   reset,
   sync,
   identity,
@@ -16,8 +17,23 @@ import {
   endpoint,
   style,
   inject,
+  permOf,
+  defaultPerm,
+  VERSION,
+  exportSettings,
+  importSettings,
 } from './core.js';
-import { clean, read, facts } from './memory.js';
+import { clean, read, detectWorldbookNames, normalizeWorldbook } from './memory.js';
+import {
+  providers,
+  providerById,
+  maskKey,
+  fetchModels,
+  requestChat,
+  normalizeSchemes,
+  sanitizeScheme,
+} from './api.js';
+
 const ctx = () => window.SillyTavern.getContext(),
   id = 'silent-band',
   listeners = [];
@@ -27,10 +43,54 @@ let root,
   account,
   shown,
   live = true;
+let activeTab = 'director',
+  collapsed = false,
+  wbNames = [],
+  wbLoading = false,
+  wbTried = false,
+  wbOpen = '',
+  wbScroll = 0,
+  apiHint = '',
+  apiHintKind = '';
+const wbCache = new Map(),
+  wbErrors = new Map(),
+  modelLists = new Map(),
+  secrets = new Map(),
+  recentRaw = new Map();
+
 const key = (...parts) => `${id}:${account}:${JSON.stringify(parts)}`;
+const schemesKey = () => `${id}:${account}:schemes`;
 const get = (k, d) => JSON.parse(localStorage.getItem(k) ?? 'null') ?? d;
 const put = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const clear = () => ctx().setExtensionPrompt(id, '', 1, 1, false, 0);
+const el = (tag, parent, text) => {
+  const n = document.createElement(tag);
+  if (text != null) n.textContent = text;
+  parent.append(n);
+  return n;
+};
+
+function migrate(raw) {
+  const base = initial();
+  if (!raw || typeof raw !== 'object') return base;
+  const c = { ...base, ...raw };
+  c.perm = { ...base.perm, ...(raw.perm && typeof raw.perm === 'object' ? raw.perm : {}) };
+  if (!raw.perm) {
+    c.perm.notes = raw.sendNotes !== false;
+    c.perm.lines = raw.sendLines !== false;
+    c.perm.blocks = raw.blocks === true;
+  }
+  c.worldbook =
+    raw.worldbook && typeof raw.worldbook === 'object' && raw.worldbook.books
+      ? raw.worldbook
+      : { books: {} };
+  if (!Array.isArray(c.tags)) c.tags = [];
+  if (!Array.isArray(c.cut)) c.cut = [];
+  if (!Array.isArray(c.ledger)) c.ledger = [];
+  if (!Array.isArray(c.history)) c.history = [];
+  return c;
+}
+
 function scope() {
   const x = ctx(),
     card =
@@ -38,38 +98,49 @@ function scope() {
   const chat = x.getCurrentChatId?.() || x.chatId;
   if (!card || !chat || !account) return null;
   const k = key('chat', card, chat),
-    c = get(k, initial());
+    c = migrate(get(k, null));
   return { x, k, c, card, pk: key('card', card), gk: key('default') };
 }
+
+function normalizePrompt(v) {
+  if (!v || typeof v !== 'object') return { ...defaults };
+  return Object.fromEntries(
+    Object.keys(defaults).map((k) => [k, typeof v[k] === 'string' ? v[k] : defaults[k]]),
+  );
+}
+const prompts = (s) => normalizePrompt(get(s.pk, null) || get(s.gk, null));
+const readSchemes = () => normalizeSchemes(get(schemesKey(), []));
+
+function snapshot(s) {
+  if (s.c.away) return { rows: [], ok: false, missing: [], profiles: [], world: [], double: false };
+  const perm = permOf(s.c);
+  const data = read(s.x, window.YuzukiMemory, {
+    blocks: !!(s.c.enabled && perm.blocks),
+    snapshots: !!(
+      s.c.snapshots &&
+      s.c.sendSetting !== false &&
+      perm.notes &&
+      !s.c.floor &&
+      !s.c.pauses?.length
+    ),
+    perm,
+    worldbooks: [...wbCache.values()],
+  });
+  return { ...data, rows: available(s.c, data) };
+}
+
 // Only the locally chosen genre may enter the request, not raw local context.
 function recommend(s, data) {
-  const { c, x } = s;
+  const { c } = s;
   if (c.genre || c.reference || c.away) return c;
   const local =
-    c.floor || !c.sendSetting
-      ? ''
-      : [
-          clean(x.characters?.[x.characterId]?.description),
-          clean(x.powerUserSettings?.persona_description),
-          ...data.world,
-        ].join(' ');
-  const genre = style(
-    { ...c, setting: c.sendSetting ? c.setting : '' },
-    local + ' ' + (c.sendFacts ? data.rows.at(-1)?.text || '' : ''),
-  ).split(' / ')[0];
+    (c.sendSetting !== false ? clean(c.setting || '') : '') +
+    ' ' +
+    (data.rows || []).map((r) => r.text).join(' ');
+  const genre = style({ ...c, setting: '' }, local).split(' / ')[0];
   return { ...c, genre };
 }
-const prompts = (s) => get(s.pk, null) || get(s.gk, defaults);
-const snapshot = (s) => {
-  if (s.c.away) return { rows: [], ok: false };
-  const data = read(
-    s.x,
-    window.YuzukiMemory,
-    s.c.enabled && s.c.blocks,
-    s.c.snapshots && s.c.sendSetting && !s.c.floor && !s.c.pauses?.length,
-  );
-  return { ...data, rows: available(s.c, data) };
-};
+
 // An additive update does not revoke old evidence. Any disappearance invalidates the cue.
 function stamp(row) {
   let a = 2166136261,
@@ -80,17 +151,15 @@ function stamp(row) {
   }
   return `${a}:${b}`;
 }
+function sourceRows(rows) {
+  return rows.filter((r) => r.kind !== 'snapshot' && r.a != null && r.b != null);
+}
 function reconcile(s) {
   const { c, x } = s;
   sync(c, x.chat);
   const data = snapshot(s);
-  // A temporarily missing session during boot is not evidence of deletion.
   if (!data.ok && !c.blocks && !c.manual) return data;
-  const next = reconcileSources(
-    c.book,
-    data.rows.filter((r) => r.kind !== 'snapshot'),
-    stamp,
-  );
+  const next = reconcileSources(c.book, sourceRows(data.rows), stamp);
   if (next !== c.book) {
     c.book = next;
     delete c.actual;
@@ -101,39 +170,108 @@ function reconcile(s) {
   return data;
 }
 function version(s, rows) {
-  return JSON.stringify([epoch, s.k, identity(s.x.chat), rows, prompts(s), route(s.x, s.c), s.c.rev]);
+  return JSON.stringify([
+    epoch,
+    s.k,
+    identity(s.x.chat),
+    rows,
+    prompts(s),
+    route(s.x, s.c),
+    s.c.rev,
+  ]);
 }
-const secrets = new Map();
-async function direct(base, token, seconds, body) {
+function safeError(e) {
+  return /^(仅支持|不支持|请指定|请先配置|自定义地址|缺少授权|预算耗尽|超过输入|超时|请求超时|请求已取消|权限不足|模型拒绝|响应被截断|空响应|JSON 解析失败|字段缺失|独立连接|HTTP |网络或跨域|返回格式|请先填写|请先选择|设置文件|方案)/.test(
+    String(e?.message || ''),
+  )
+    ? e.message
+    : '无法安全处理，请检查存储、接口或输入';
+}
+
+async function requestJsonHost(url, options, seconds) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), seconds * 1000);
+  const timer = setTimeout(() => controller.abort(), seconds * 1000);
   try {
-    const headers = {Authorization: `Bearer ${token}`};
-    if (body) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + (body ? '/chat/completions' : '/models'), {
-      method: body ? 'POST' : 'GET', headers, credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
-      signal:controller.signal, body:body && JSON.stringify(body),
-    });
-    if (!res.ok) throw Error(`独立连接 HTTP ${res.status}`);
-    return await res.json();
-  } catch (err) {
-    if (/^独立连接 HTTP \d+$/.test(err.message)) throw err;
-    throw Error(controller.signal.aborted ? '超时' : '独立连接失败，请检查地址、跨域许可和返回格式');
-  } finally { clearTimeout(timeout); }
+    let res;
+    try {
+      res = await fetch(url, { ...options, signal: controller.signal });
+    } catch {
+      const err = Error(controller.signal.aborted ? '超时' : '网络或跨域失败');
+      err.code = controller.signal.aborted ? 'TIMEOUT' : 'NETWORK';
+      throw err;
+    }
+    if (!res.ok) {
+      const permission = res.status === 401 || res.status === 403;
+      const err = Error(permission ? `权限不足（HTTP ${res.status}）` : `HTTP ${res.status}`);
+      err.status = res.status;
+      err.code = permission ? 'PERMISSION' : 'HTTP';
+      throw err;
+    }
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      const err = Error(`返回格式不是有效 JSON（HTTP ${res.status}）`);
+      err.status = res.status;
+      err.code = 'FORMAT';
+      throw err;
+    }
+    if (data && typeof data === 'object')
+      Object.defineProperty(data, '__httpStatus', { value: res.status, enumerable: false, configurable: true });
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
-function send(body, seconds) {
-  return new Promise((resolve, reject) => {
-    const req = new XMLHttpRequest();
-    req.open('POST', '/api/backends/chat-completions/generate');
-    for (const [name, value] of Object.entries(ctx().getRequestHeaders())) req.setRequestHeader(name, value);
-    req.timeout = seconds * 1000;
-    req.responseType = 'json';
-    req.onload = () => (req.status === 200 ? resolve(req.response) : reject(Error()));
-    req.onerror = req.onabort = () => reject(Error());
-    req.ontimeout = () => reject(Error('超时'));
-    req.send(JSON.stringify(body));
+function sendHost(body, seconds) {
+  return requestJsonHost(
+    '/api/backends/chat-completions/generate',
+    {
+      method: 'POST',
+      headers: ctx().getRequestHeaders(),
+      body: JSON.stringify(body),
+    },
+    seconds,
+  );
+}
+
+async function loadWorldbookData(x, name) {
+  if (typeof x.loadWorldInfo === 'function') return await x.loadWorldInfo(name);
+  if (typeof window.loadWorldInfo === 'function') return await window.loadWorldInfo(name);
+  if (x.worldInfo && typeof x.worldInfo.get === 'function') return await x.worldInfo.get(name);
+  const res = await fetch('/api/worldinfo/get', {
+    method: 'POST',
+    headers: x.getRequestHeaders(),
+    body: JSON.stringify({ name }),
   });
+  if (!res.ok) throw Error(`世界书 HTTP ${res.status}`);
+  return await res.json();
 }
+async function ensureWorldbooks(force = false) {
+  const x = ctx();
+  const names = detectWorldbookNames(x);
+  if (names.length) wbNames = names;
+  const pending = wbNames.filter((n) => force || !wbCache.has(n));
+  if (!pending.length) {
+    wbLoading = false;
+    return;
+  }
+  wbLoading = true;
+  try {
+    for (const name of pending) {
+      try {
+        wbCache.set(name, normalizeWorldbook(await loadWorldbookData(x, name), name));
+        wbErrors.delete(name);
+      } catch (e) {
+        wbErrors.set(name, e?.message || '读取失败');
+      }
+    }
+  } finally {
+    wbLoading = false;
+    if (shown && live) mount();
+  }
+}
+
 function notice(k, msg) {
   const s = scope();
   if (s?.k === k) {
@@ -142,6 +280,7 @@ function notice(k, msg) {
     status();
   }
 }
+
 async function run(type = '自动') {
   const first = scope();
   if (!first?.c.enabled || first.c.away) return;
@@ -164,9 +303,9 @@ async function run(type = '自动') {
       if (type === '自动' && !checkpoint(c, x.chat, rows)) return;
       const before = version(s, rows);
       const recommended = recommend(s, data);
-      const target = route(x,c);
+      const target = route(x, c);
       const token = c.link === '独立' ? secrets.get(k)?.get(target.custom_url) : null;
-      if (c.link === '独立' && !token) return notice(k,'请先填写独立 API 密钥，未发送');
+      if (c.link === '独立' && !token) return notice(k, '请先填写独立 API 密钥，未发送');
       const current = () => {
         try {
           const now = scope();
@@ -189,9 +328,13 @@ async function run(type = '自动') {
         type,
         preset: prompts(s),
         target,
-        send: token ? ({custom_url,chat_completion_source,...payload},seconds) => direct(custom_url,token,seconds,payload) : send,
+        send: token
+          ? (body, seconds) => requestChat(target.custom_url, token, body, seconds)
+          : (body, seconds) => sendHost(body, seconds),
         current,
-        save(entry) {
+        save(entry, extra) {
+          if (extra?.raw !== undefined)
+            recentRaw.set(k, { raw: extra.raw, at: entry?.at ?? Date.now() });
           if (!entry) {
             c.message = '后台规划中';
             put(k, c);
@@ -202,15 +345,16 @@ async function run(type = '自动') {
           if (!latest) return;
           const i = latest.ledger.findIndex((e) => e.at === entry.at);
           if (i < 0) return;
-          latest.ledger[i] = entry;
-          if (entry.status === '已完成' && current())
+          const cleanEntry = { ...entry };
+          delete cleanEntry.raw;
+          delete cleanEntry.__raw;
+          latest.ledger[i] = cleanEntry;
+          if (cleanEntry.status === '已完成' && current())
             latest.book = {
               ...c.book,
-              sources: rows
-                .filter((r) => r.kind !== 'snapshot')
-                .map((r) => ({ a: r.a, b: r.b, id: stamp(r) })),
+              sources: sourceRows(rows).map((r) => ({ a: r.a, b: r.b, id: stamp(r) })),
             };
-          if (latest.enabled && !latest.away) latest.message = entry.status;
+          if (latest.enabled && !latest.away) latest.message = cleanEntry.status;
           put(k, latest);
           status();
         },
@@ -218,14 +362,12 @@ async function run(type = '自动') {
     })
     .catch((e) => notice(k, safeError(e)));
 }
-const safeError = (e) =>
-  /^(仅支持|不支持|请指定|请先配置|自定义地址|缺少授权|预算耗尽|超过输入)/.test(e.message)
-    ? e.message
-    : '无法安全处理，请检查存储、接口或输入';
+
 function schedule() {
   clearTimeout(timer);
   timer = setTimeout(() => run().catch(() => {}), 650);
 }
+
 function intercept(_chat, _size, _abort, type) {
   try {
     clear();
@@ -252,12 +394,64 @@ function intercept(_chat, _size, _abort, type) {
     } catch {}
   }
 }
-const el = (tag, parent, text) => {
-  const n = document.createElement(tag);
-  if (text != null) n.textContent = text;
-  parent.append(n);
-  return n;
-};
+
+function sourceSummary(c, data) {
+  const perm = permOf(c);
+  const counts = new Map();
+  for (const r of data.rows) {
+    const label = r.source || r.kind;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  const lines = [...counts].map(([label, n]) => `· ${label}：${n} 条`);
+  if (perm.notes && c.book?.note) lines.push('· 已有导演手记：1 份');
+  const openLines = (c.book?.lines || []).filter((l) => !['已结', '作废'].includes(l.status));
+  if (perm.lines && openLines.length) lines.push(`· 未解决故事线：${openLines.length} 条`);
+  if (c.sendFacts !== false && clean(c.manual || '')) lines.push('· 手动补充：1 段');
+  if (!lines.length) lines.push('· 无（请先在“资料授权”开启资料或填写手动补充）');
+  return lines;
+}
+
+function startPlanning(s) {
+  const now = scope();
+  if (!now) return;
+  const { c, x } = now;
+  if (!c.enabled) return notice(now.k, '请先勾选“启用导演规划”');
+  const data = snapshot(now);
+  let dest;
+  try {
+    const t = route(x, c);
+    dest = `${t.custom_url || t.chat_completion_source} · ${t.model}`;
+  } catch (e) {
+    return notice(now.k, safeError(e));
+  }
+  const lines = sourceSummary(c, data);
+  const msg =
+    `将发送以下已授权资料：\n${lines.join('\n')}\n` +
+    `目的地：${dest}\n` +
+    `将消耗 1 次请求（本聊天已占用 ${c.ledger.length}/${c.total} 次）。\n` +
+    '确认开始规划？';
+  if (!confirm(msg)) return;
+  void run('手动');
+}
+
+function nextTrigger(c, x, data) {
+  if (!c.enabled) return '未启用';
+  if (c.away) return '导演离场中';
+  if (c.mode === '手动') return '仅手动规划（联动与间隔不会自动调用）';
+  const n = replyCount(x.chat);
+  const last = [...c.ledger].reverse().find((e) => e.type === '自动');
+  if (c.mode === '间隔') {
+    const next = Math.max(1, Math.ceil((n + 1) / c.interval) * c.interval);
+    const gapTxt = last ? `；距上次自动调用 ${n - last.n} 个有效回复（最少间隔 ${c.gap}）` : '';
+    return `每 ${c.interval} 个有效回复；下个节点约为第 ${next} 个有效回复${gapTxt}`;
+  }
+  const covered = Math.max(
+    0,
+    ...data.rows.filter((r) => r.kind !== 'floor' && r.kind !== 'snapshot' && r.b != null).map((r) => r.b),
+  );
+  return `Yuzuki 新小结 / 大结完成后触发；当前摘要覆盖到消息 ${covered}，已处理到回复 ${last?.n ?? 0}`;
+}
+
 function status() {
   const s = scope(),
     node = root?.querySelector('[data-status]');
@@ -273,10 +467,10 @@ function status() {
   }
   node.textContent = [
     `${!c.enabled ? '关闭' : c.away ? '离场' : c.mode} ｜ ${x.chat.length} 条消息 · ${replyCount(x.chat)} 个有效回复 · ${data.rows.length} 条可用资料`,
-    data.missing?.length ? '档案或世界表缺失，已降级' : '',
+    data.missing?.length ? `资料表缺失：${data.missing.join('、')}，已降级` : '',
     data.double ? '⚠ Yuzuki 内置导演已开，请自行确认双导演。' : '',
     !c.away && !data.ok ? '未匹配 Yuzuki 快照。仅用主动导入或授权区块。' : '',
-    !c.away && !data.rows.length ? '没有可用摘要，自动暂停。' : '',
+    !c.away && !data.rows.length ? '没有可用授权资料，自动暂停。' : '',
     `目的地：${destination}。独立计费，不继承正文预设。`,
     `已占用 ${c.ledger.length}/${c.total} 次 · 上次正文新增 ${c.actual?.length || 0} 字`,
     c.message,
@@ -284,22 +478,35 @@ function status() {
     .filter(Boolean)
     .join('\n');
 }
+
 function mount() {
+  const oldList = root.querySelector?.('.sb-wb-list');
+  if (oldList) wbScroll = oldList.scrollTop;
   root.replaceChildren();
   const s = scope();
   shown = s?.k;
-  el('summary', root, '无声频段　/　长篇导演');
+
+  const head = el('div', root);
+  head.className = 'sb-head';
+  const title = el('div', head);
+  title.className = 'sb-title';
+  el('strong', title, '无声频段 · 长篇导演');
+  el('span', title, ` v${VERSION}`).className = 'sb-ver';
+  const closeBtn = el('button', head, collapsed ? '展开' : '关闭');
+  closeBtn.type = 'button';
+  closeBtn.className = 'sb-close';
+  closeBtn.setAttribute('aria-label', collapsed ? '展开面板' : '关闭面板');
+  closeBtn.onclick = () => {
+    collapsed = !collapsed;
+    mount();
+  };
+
   if (!s) {
     el('p', root, '请先打开聊天。');
     return;
   }
-  const { k, c } = s;
-  el('p', root).dataset.status = '';
-  const section = (t) => {
-    const d = el('details', root);
-    el('summary', d, t);
-    return d;
-  };
+  const { k, c, x } = s;
+
   const change = (fn, redraw = true) => {
     const now = scope();
     if (now?.k !== k) return mount();
@@ -311,326 +518,1085 @@ function mount() {
     if (redraw) mount();
     else status();
   };
-  const button = (p, t, fn) => {
-    const b = el('button', p, t);
+
+  const button = (p, text, fn, opts = {}) => {
+    const b = el('button', p, text);
     b.type = 'button';
+    if (opts.name) b.name = opts.name;
+    if (opts.primary) b.className = 'sb-primary';
     b.onclick = () => {
       if (scope()?.k !== k) return mount();
       try {
-        fn();
+        const r = fn(b);
+        if (r && typeof r.catch === 'function')
+          r.catch((e) => (opts.onError ? opts.onError(e) : notice(k, safeError(e))));
+      } catch (e) {
+        if (opts.onError) opts.onError(e);
+        else notice(k, safeError(e));
+      }
+    };
+    return b;
+  };
+
+  const checkbox = (p, name, label, checked, onChange, opts = {}) => {
+    const l = el('label', p);
+    l.className = 'sb-check' + (opts.cls ? ' ' + opts.cls : '');
+    const n = el('input', l);
+    n.type = 'checkbox';
+    n.name = name;
+    n.checked = !!checked;
+    if (opts.aria) n.setAttribute('aria-label', opts.aria);
+    el('span', l, label);
+    n.addEventListener('change', () => {
+      if (scope()?.k !== k) return mount();
+      try {
+        onChange(n.checked, n);
       } catch (e) {
         notice(k, safeError(e));
       }
-    };
+    });
+    return n;
   };
-  function field(p, name, label, options) {
-    const l = el('label', p, label),
-      v = c[name],
-      num = typeof v === 'number',
-      bool = typeof v === 'boolean';
-    const n = el(Array.isArray(options) && !num ? 'select' : options === 'long' ? 'textarea' : 'input', l);
-    n.name = name;
-    if (n.tagName === 'SELECT') for (const o of options) n.add(new Option(o || '留空推荐', o));
-    if (bool) {
-      n.type = 'checkbox';
-      n.checked = v;
-    } else {
-      if (num) {
-        n.type = 'number';
-        [n.min, n.max, n.step] = [options[0], options[1], options[2] || 1];
-      }
-      n.value = v;
+
+  function resetAfterChange(a, name) {
+    if (['mode', 'interval'].includes(name)) a.base = ctx().chat.length;
+    if (['manual', 'exclude', 'setting'].includes(name)) {
+      delete a.book;
+      delete a.last;
+      delete a.actual;
     }
-    n.onchange = () => {
-      if (
-        (num && (!n.value || !n.checkValidity())) ||
-        (!num && !bool && n.value && !clean(n.value)) ||
-        (name === 'url' && /[?#@]/.test(n.value))
-      ) {
-        n.value = scope().c[name];
-        return notice(k, '输入无效或包含不安全内容');
+    if (['genre', 'reference', 'romance', 'pace', 'frequency', 'offscreen', 'limit'].includes(name)) {
+      if (a.book) a.book.events = [];
+    }
+  }
+
+  function field(p, name, label, opts = {}) {
+    const wrap = el('label', p);
+    wrap.className = 'sb-field' + (opts.cls ? ' ' + opts.cls : '');
+    el('span', wrap, label).className = 'sb-label';
+    let n;
+    if (opts.type === 'select') {
+      n = el('select', wrap);
+      for (const o of opts.options || []) {
+        const val = typeof o === 'string' ? o : o.value;
+        const txt = typeof o === 'string' ? o || '留空推荐' : o.label;
+        n.add(new Option(txt, String(val)));
       }
+      const cur = c[name] ?? '';
+      if (![...n.options].some((o) => o.value === String(cur))) n.add(new Option(String(cur), String(cur)));
+      n.value = String(cur);
+    } else if (opts.type === 'textarea') {
+      n = el('textarea', wrap);
+      n.rows = opts.rows || 3;
+      n.value = c[name] ?? '';
+      if (opts.placeholder) n.placeholder = opts.placeholder;
+    } else {
+      n = el('input', wrap);
+      n.type = opts.type || 'text';
+      n.value = c[name] ?? '';
+      if (opts.placeholder) n.placeholder = opts.placeholder;
+      if (opts.min != null) n.min = opts.min;
+      if (opts.max != null) n.max = opts.max;
+      if (opts.step != null) n.step = opts.step;
+      if (opts.autocomplete) n.autocomplete = opts.autocomplete;
+    }
+    n.name = name;
+    if (opts.aria) n.setAttribute('aria-label', opts.aria);
+    if (opts.onChange) {
+      n.addEventListener('change', () => {
+        if (scope()?.k !== k) return mount();
+        try {
+          opts.onChange(n.value, n);
+        } catch (e) {
+          notice(k, safeError(e));
+        }
+      });
+    } else {
+      n.addEventListener('change', () => {
+        if (scope()?.k !== k) return mount();
+        const cur = scope().c;
+        const prev = cur[name];
+        let val;
+        if (typeof prev === 'number') {
+          if (n.value === '' || !n.checkValidity()) {
+            n.value = prev;
+            return notice(k, '输入无效或超出范围');
+          }
+          val = Number(n.value);
+        } else if (opts.type === 'textarea') {
+          if (n.value.trim() && !clean(n.value)) {
+            n.value = prev ?? '';
+            return notice(k, '输入无效或包含不安全内容');
+          }
+          val = n.value;
+        } else {
+          if (n.value && !clean(n.value)) {
+            n.value = prev ?? '';
+            return notice(k, '输入无效或包含不安全内容');
+          }
+          if (name === 'url' && /[?#@]/.test(n.value)) {
+            n.value = prev ?? '';
+            return notice(k, '输入无效或包含不安全内容');
+          }
+          val = n.value;
+        }
+        change((a) => {
+          a[name] = val;
+          resetAfterChange(a, name);
+          a.message = '已保存';
+        }, opts.redraw !== false);
+      });
+    }
+    return n;
+  }
+
+  // Header enable checkbox
+  const enableRow = el('div', root);
+  enableRow.className = 'sb-enable';
+  checkbox(
+    enableRow,
+    'enabled',
+    '启用导演规划',
+    !!c.enabled,
+    (checked) => {
       change((a) => {
-        a[name] = bool ? n.checked : num ? Number(n.value) : n.value;
-        if (['mode', 'interval', 'blocks'].includes(name)) a.base = ctx().chat.length;
-        if (
-          [
-            'sendNotes',
-            'sendFacts',
-            'sendLines',
-            'sendSetting',
-            'snapshots',
-            'blocks',
-            'exclude',
-            'manual',
-            'setting',
-          ].includes(name)
-        ) {
+        a.enabled = checked;
+        a.away = false;
+        a.base = ctx().chat.length;
+        a.history = identity(ctx().chat);
+        if (!a.enabled) reset(a, ctx().chat, '导演已关闭');
+        else {
+          if (a.closed) a.floor = a.base;
+          a.message = '从当前继续，不追跑';
+        }
+        a.closed = true;
+      });
+    },
+  );
+  const statusLine = el('p', root);
+  statusLine.dataset.status = '';
+
+  if (collapsed) {
+    status();
+    return;
+  }
+
+  // Tabs
+  const tabs = [
+    ['director', '定制导演'],
+    ['permission', '资料授权'],
+    ['console', '控制台'],
+    ['api', 'API'],
+    ['settings', '插件设置'],
+  ];
+  const nav = el('div', root);
+  nav.className = 'sb-tabs';
+  nav.setAttribute('role', 'tablist');
+  for (const [idTab, label] of tabs) {
+    const b = el('button', nav, label);
+    b.type = 'button';
+    b.dataset.tab = idTab;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', activeTab === idTab ? 'true' : 'false');
+    b.className = 'sb-tab' + (activeTab === idTab ? ' is-active' : '');
+    b.onclick = () => {
+      activeTab = idTab;
+      mount();
+    };
+  }
+  const panel = el('div', root);
+  panel.className = 'sb-panel';
+  panel.dataset.panel = activeTab;
+  panel.setAttribute('role', 'tabpanel');
+
+  // ---------------- 定制导演 ----------------
+  function panelDirector(p) {
+    el('h3', p, '作品方向');
+    const grid = el('div', p);
+    grid.className = 'sb-grid';
+    field(grid, 'genre', '风格预设', {
+      type: 'select',
+      options: [{ value: '', label: '自定义 / 随境推荐' }, ...Object.keys(genres).map((g) => ({ value: g, label: g }))],
+    });
+    field(grid, 'pace', '叙事节奏', { type: 'select', options: ['慢热', '自然', '紧凑'] });
+    field(grid, 'frequency', '导演主动性', { type: 'select', options: ['克制', '适中', '主动'] });
+    field(grid, 'romance', '感情比重', { type: 'select', options: ['无预设', '低', '中', '高', '感情为主'] });
+    el('h4', p, '风格标签（可多选）');
+    const tagBox = el('div', p);
+    tagBox.className = 'sb-tags';
+    for (const tag of styleTags) {
+      const n = checkbox(tagBox, `tag_${tag}`, tag, (c.tags || []).includes(tag), (checked) => {
+        change((a) => {
+          const set = new Set(a.tags || []);
+          if (checked) set.add(tag);
+          else set.delete(tag);
+          a.tags = [...set];
+          if (a.book) a.book.events = [];
+          a.message = '已保存';
+        });
+      });
+      n.dataset.tag = tag;
+    }
+    field(p, 'reference', '详细自定义', {
+      type: 'textarea',
+      rows: 3,
+      placeholder: '写下你想看的题材、剧情走向、镜头感、节奏、感情比重和禁区…',
+    });
+    checkbox(
+      p,
+      'offscreen',
+      '允许场外 NPC 行动（玩家不在场时，NPC 也可按自身诉求行动）',
+      c.offscreen !== false,
+      (checked) =>
+        change((a) => {
+          a.offscreen = checked;
+          if (a.book) a.book.events = [];
+          a.message = '已保存';
+        }),
+    );
+
+    el('h4', p, '当前生效提示词');
+    const presetNow = prompts(s);
+    const previewBox = el('details', p);
+    el('summary', previewBox, '提示词模块预览（A–E，默认折叠）');
+    const preSys = el('pre', previewBox);
+    preSys.textContent = Object.keys(defaults)
+      .map((n) => `【${n}】\n${presetNow[n] || defaults[n]}`)
+      .join('\n\n');
+    const dataDetails = el('details', previewBox);
+    el('summary', dataDetails, '已授权资料预览（可能含剧透与敏感内容，默认折叠）');
+    const preData = el('pre', dataDetails);
+    try {
+      const data = snapshot(s);
+      const rr = recommend(s, data);
+      const payload = build(rr, data.rows, presetNow, route(x, rr));
+      preData.textContent = payload.messages[1].content.slice(0, 4000);
+    } catch (e) {
+      preData.textContent = '无法预览：' + safeError(e);
+    }
+
+    const edit = el('details', p);
+    el('summary', edit, '编辑提示词模块（A–E）');
+    const moduleInputs = {};
+    for (const name of Object.keys(defaults)) {
+      const l = el('label', edit);
+      l.className = 'sb-field';
+      el('span', l, name).className = 'sb-label';
+      const ta = el('textarea', l);
+      ta.rows = 3;
+      ta.dataset.module = name;
+      ta.value = presetNow[name] ?? defaults[name];
+      moduleInputs[name] = ta;
+    }
+    const draft = () => {
+      const out = {};
+      for (const n of Object.keys(defaults)) {
+        const v = moduleInputs[n].value;
+        if (v.trim() && !clean(v)) throw Error('提示词包含不安全内容');
+        out[n] = v;
+      }
+      return out;
+    };
+    const saveRow = el('div', edit);
+    saveRow.className = 'sb-btn-row';
+    button(saveRow, '保存全局', () => {
+      const d = draft();
+      change((a) => {
+        put(s.gk, d);
+        if (a.book) a.book.events = [];
+        a.message = '提示词已保存（全局）';
+      });
+    });
+    button(saveRow, '覆盖本卡', () => {
+      const d = draft();
+      change((a) => {
+        put(s.pk, d);
+        if (a.book) a.book.events = [];
+        a.message = '提示词已保存（本卡）';
+      });
+    });
+    button(saveRow, '取消本卡覆盖', () =>
+      change((a) => {
+        localStorage.removeItem(s.pk);
+        if (a.book) a.book.events = [];
+        a.message = '已取消本卡覆盖';
+      }),
+    );
+    button(saveRow, '提示词恢复默认', () =>
+      change((a) => {
+        localStorage.removeItem(s.pk);
+        put(s.gk, { ...defaults });
+        if (a.book) a.book.events = [];
+        a.message = '提示词已恢复默认';
+      }),
+    );
+
+    const startRow = el('div', p);
+    startRow.className = 'sb-start';
+    button(startRow, '开始规划', () => startPlanning(s), { primary: true });
+    el('p', p, '点击“开始规划”后会弹窗确认：列出将发送的已授权资料，并提示将消耗 1 次请求。').className =
+      'sb-small';
+  }
+
+  // ---------------- 资料授权 ----------------
+  function panelPermission(p) {
+    el('p', p, '选择允许导演阅读的资料。逐项关闭后，对应内容不会出现在发送给导演的请求中。');
+    const permNow = permOf(c);
+    const setPerm = (keyName, checked) =>
+      change((a) => {
+        a.perm = { ...permOf(a), [keyName]: checked };
+        delete a.book;
+        delete a.last;
+        delete a.actual;
+        a.message = '授权已更新';
+      });
+    checkbox(
+      p,
+      'p_chatText',
+      '当前聊天正文（默认关闭；打开前会显示敏感内容警告）',
+      permNow.chatText,
+      (checked, n) => {
+        if (checked) {
+          const ok = confirm(
+            '⚠ 敏感内容警告：当前聊天正文可能包含露骨、私密或敏感细节，并将发送到你选择的 API 服务商。\n确认允许导演阅读当前聊天正文？',
+          );
+          if (!ok) {
+            n.checked = false;
+            return;
+          }
+        }
+        change((a) => {
+          a.perm = { ...permOf(a), chatText: checked };
           delete a.book;
           delete a.last;
           delete a.actual;
+          a.message = '授权已更新';
+        });
+      },
+    );
+    el('h4', p, 'Yuzuki 摘要（只读现成摘要；不调用它的生成、向量化或内置导演）');
+    const data = snapshot(s);
+    if (data.missing?.length)
+      el('p', p, `检测到缺失资料表：${data.missing.join('、')}。可在下方手动补充，或确认 Yuzuki 当前存档已开启。`).className =
+        'sb-warn';
+    else if (!data.ok)
+      el('p', p, '未匹配到 Yuzuki 当前存档快照，仅使用其他已授权资料或手动补充。').className = 'sb-warn';
+    if (data.double)
+      el('p', p, '⚠ 检测到 Yuzuki 内置导演已开启，请自行确认是否双导演。').className = 'sb-warn';
+    const yGroup = el('div', p);
+    yGroup.className = 'sb-checks';
+    for (const [keyName, label] of [
+      ['floor', '逐楼摘要（剧情摘要总开关）'],
+      ['main', '主线摘要'],
+      ['branch', '支线摘要'],
+      ['summary25', '25楼小结'],
+      ['summary100', '100楼大结'],
+      ['characters', '角色档案'],
+      ['world', '世界设定'],
+    ])
+      checkbox(yGroup, 'p_' + keyName, label, permOf(c)[keyName], (checked) => setPerm(keyName, checked));
+    el('h4', p, '其他资料');
+    for (const [keyName, label] of [
+      ['card', '当前角色卡描述'],
+      ['persona', '玩家 persona'],
+      ['notes', '已有导演手记'],
+      ['lines', '未解决故事线'],
+      ['blocks', '消息内显式摘要区块（<Memory>）'],
+    ])
+      checkbox(p, 'p_' + keyName, label, permOf(c)[keyName], (checked) => setPerm(keyName, checked));
+
+    // Worldbook
+    el('h4', p, '世界书');
+    checkbox(p, 'p_worldbook', '允许导演阅读选中的世界书条目', permOf(c).worldbook, (checked) =>
+      setPerm('worldbook', checked),
+    );
+    if (!wbTried) {
+      wbTried = true;
+      wbLoading = true;
+      setTimeout(() => {
+        if (live) ensureWorldbooks().catch(() => {});
+      }, 0);
+    } else if (!wbNames.length) {
+      wbNames = detectWorldbookNames(ctx());
+    }
+    const onBooks = wbNames.filter((n) => c.worldbook?.books?.[n]?.on).length;
+    el('p', p, wbLoading ? '正在读取世界书…' : `已授权世界书 ${onBooks} / ${wbNames.length}（勾选与条目改动立即保存）`).className =
+      'sb-small';
+    const wbBtns = el('div', p);
+    wbBtns.className = 'sb-btn-row';
+    button(wbBtns, '刷新世界书列表', () => {
+      wbErrors.clear();
+      return ensureWorldbooks(true);
+    });
+    const listBox = el('div', p);
+    listBox.className = 'sb-wb-list';
+    if (!wbNames.length) el('p', listBox, '未发现宿主世界书列表（宿主未提供接口或未创建世界书）。');
+    for (const name of wbNames) {
+      const state = c.worldbook?.books?.[name] || { on: false, off: [] };
+      const wbRow = el('div', listBox);
+      wbRow.className = 'sb-wb-book';
+      const headRow = el('div', wbRow);
+      headRow.className = 'sb-wb-head';
+      checkbox(headRow, 'wb_' + name, name, !!state.on, (checked) =>
+        change((a) => {
+          a.worldbook ??= { books: {} };
+          a.worldbook.books[name] = { ...(a.worldbook.books[name] || { off: [] }), on: checked };
+          if (checked) a.perm = { ...permOf(a), worldbook: true };
+          delete a.book;
+          delete a.last;
+          delete a.actual;
+          a.message = '世界书授权已更新';
+        }),
+      );
+      button(headRow, wbOpen === name ? '收起条目' : '展开条目', () => {
+        wbOpen = wbOpen === name ? '' : name;
+        mount();
+      });
+      const err = wbErrors.get(name);
+      if (err) el('p', wbRow, `读取失败：${err}`).className = 'sb-warn';
+      if (wbOpen === name) {
+        const box = el('div', wbRow);
+        box.className = 'sb-wb-entries';
+        const book = wbCache.get(name);
+        if (!book) el('p', box, wbLoading ? '读取中…' : '尚未读取到条目。');
+        else if (!book.entries.length) el('p', box, '该书没有可读取条目（或全部已禁用）。');
+        else {
+          const off = new Set((state.off || []).map(String));
+          const allOn = book.entries.every((e) => !off.has(String(e.uid)));
+          checkbox(box, 'wb_all_' + name, '全选', allOn, (checked) =>
+            change((a) => {
+              a.worldbook ??= { books: {} };
+              const cur = a.worldbook.books[name] || { on: false, off: [] };
+              a.worldbook.books[name] = {
+                ...cur,
+                off: checked ? [] : book.entries.map((e) => String(e.uid)),
+              };
+              delete a.book;
+              delete a.last;
+              delete a.actual;
+              a.message = '世界书条目已更新';
+            }),
+          );
+          for (const e of book.entries) {
+            const desc =
+              (e.comment ? `${e.comment}｜` : '') +
+              (e.content.length > 36 ? e.content.slice(0, 36) + '…' : e.content);
+            checkbox(box, `wb_${name}_${e.uid}`, desc, !off.has(String(e.uid)), (checked) =>
+              change((a) => {
+                a.worldbook ??= { books: {} };
+                const cur = a.worldbook.books[name] || { on: true, off: [] };
+                const set = new Set((cur.off || []).map(String));
+                if (checked) set.delete(String(e.uid));
+                else set.add(String(e.uid));
+                a.worldbook.books[name] = { ...cur, off: [...set] };
+                delete a.book;
+                delete a.last;
+                delete a.actual;
+                a.message = '世界书条目已更新';
+              }),
+            );
+          }
         }
-        if (['genre', 'reference', 'romance', 'pace', 'frequency', 'limit'].includes(name) && a.book)
-          a.book.events = [];
-        a.message = '已保存';
-      }, false);
-      refreshStyle();
-    };
-    return n;
-  }
-  button(root, c.enabled ? '关闭导演' : '启用导演', () =>
-    change((a) => {
-      a.enabled = !a.enabled;
-      a.away = false;
-      a.base = ctx().chat.length;
-      a.history = identity(ctx().chat);
-      if (!a.enabled) reset(a, ctx().chat, '导演已关闭');
-      else {
-        if (a.closed) a.floor = a.base;
-        a.message = '从当前继续，不追跑';
       }
-      a.closed = true;
-    }),
-  );
-  if (c.enabled) {
-    button(root, c.away ? '恢复' : '导演离场', () =>
+    }
+
+    const totalChars = data.rows.reduce((n, r) => n + r.text.length, 0);
+    const sysChars = Object.keys(defaults).reduce((n, n2) => n + (prompts(s)[n2] || '').length, 0);
+    el('p', p, `当前授权资料约 ${totalChars} 字；内置提示词约 ${sysChars} 字（粗略字符估算，不是精确 token）。`).className =
+      'sb-small';
+    el('h4', p, '手动补充与排除');
+    field(p, 'manual', '手动补充 / 手动导入摘要（请注明来源）', {
+      type: 'textarea',
+      rows: 3,
+      placeholder: 'Yuzuki 表缺失时可在这里粘贴摘要或纠正，例如：来源：主线摘要；某楼层事件…',
+    });
+    field(p, 'exclude', '排除词（每行一项，匹配到的资料不发送）', {
+      type: 'textarea',
+      rows: 2,
+      placeholder: '例如：某个角色名或关键词',
+    });
+  }
+
+  // ---------------- 控制台 ----------------
+  function panelConsole(p) {
+    const data = snapshot(s);
+    const kv = el('div', p);
+    kv.className = 'sb-kv';
+    const line = (label, value) => {
+      const row = el('div', kv);
+      row.className = 'sb-kv-row';
+      el('span', row, label).className = 'sb-k';
+      el('span', row, value).className = 'sb-v';
+    };
+    const charName =
+      x.groupId != null && x.groupId !== ''
+        ? `群组 ${x.groupId}`
+        : x.characters?.[x.characterId]?.name || '角色';
+    line(
+      '当前存档',
+      `${charName} · 聊天 ${x.getCurrentChatId?.() || x.chatId || '当前'} · ${x.chat.length} 条消息 / ${replyCount(x.chat)} 个有效回复`,
+    );
+    const ranges = [
+      ...new Set(data.rows.filter((r) => r.a != null && r.b != null).map((r) => `[${r.a},${r.b})`)),
+    ].slice(-8);
+    line('摘要覆盖范围', ranges.length ? ranges.join(' ') : '无（或未匹配 Yuzuki 快照）');
+    if (data.missing?.length) line('缺失资料表', data.missing.join('、'));
+    line('下一次触发点', nextTrigger(c, x, data));
+    const bucket = Math.floor(Math.max(0, replyCount(x.chat) - 1) / 100);
+    line(
+      '请求预算',
+      `已占用 ${c.ledger.length}/${c.total} 次 · 本百回复桶自动 ${c.ledger.filter((e) => e.type === '自动' && e.bucket === bucket).length}/${c.per100}`,
+    );
+
+    el('h4', p, '故事线');
+    const lines = c.book?.lines || [];
+    if (!lines.length) el('p', p, '暂无故事线（先开始一次规划）。');
+    const groups = [
+      ['活跃 / 待收束', (l) => ['活跃', '待收束', '候选'].includes(l.status)],
+      ['暂挂线', (l) => l.status === '暂挂'],
+      ['封存线（已结 / 作废）', (l) => ['已结', '作废'].includes(l.status)],
+    ];
+    for (const [title, test] of groups) {
+      const list = lines.filter(test);
+      if (!list.length) continue;
+      el('h5', p, `${title}（${list.length}）`);
+      for (const l of list) {
+        const card = el('div', p);
+        card.className = 'sb-line';
+        const top = el('div', card);
+        top.className = 'sb-line-top';
+        el(
+          'strong',
+          top,
+          `${l.id} · ${l.status}${l.pending ? ' · 待核实' : ''}${l.reopened ? ' · 已重开' : ''}`,
+        );
+        if (['已结', '作废', '暂挂'].includes(l.status))
+          button(top, '重开', () =>
+            change((a) => {
+              if (reopenLine(a, l.id)) a.message = '故事线已重开，待新证据核实';
+            }),
+          );
+        el(
+          'p',
+          card,
+          `问题：${l.question || '—'}\n诉求：${l.wants || '—'}\n证据：${l.evidence || '—'}\n触发：${l.when || '—'}　收束：${l.end || '—'}${
+            l.answer ? `\n答案：${l.answer}` : ''
+          }${l.effect ? `\n后果：${l.effect}` : ''}`,
+        ).className = 'sb-line-body';
+      }
+    }
+    if (c.cut?.length) {
+      el('h5', p, '封存的过程关键词');
+      const box = el('div', p);
+      box.className = 'sb-btn-row';
+      for (const w of c.cut)
+        button(box, `重开 · ${w}`, () =>
+          change((a) => {
+            a.cut = a.cut.filter((v) => v !== w);
+            a.message = '已重开封存词';
+          }),
+        );
+    }
+
+    el('h4', p, '候选事件');
+    const evs = c.book?.events || [];
+    if (!evs.length) el('p', p, '暂无候选事件。');
+    for (const item of evs) {
+      const e = item.spec || {};
+      const box = el('div', p);
+      box.className = 'sb-event';
+      el(
+        'div',
+        box,
+        `${e.id} · ${e.kind} · 场景「${e.scene}」· 剩余 ${item.left}${
+          e.after != null ? ` · 等待 ${e.after}` : ''
+        }${e.window != null ? ` · 窗口 ${e.window}` : ''}`,
+      );
+      el('p', box, e.kind === '现场' ? `${e.subject}${e.change}。` : e.actor ? `${e.actor} ${e.object} → ${e.who}` : `${e.who}`);
+      const meta = [
+        e.cause && `前因：${e.cause}`,
+        e.actors && `动机者：${e.actors}`,
+        e.condition && `现实条件：${e.condition}`,
+        e.interface && `可行动接口：${e.interface}`,
+        e.close && `收束：${e.close}`,
+        e.aftermath && `未接住：${e.aftermath}`,
+      ].filter(Boolean);
+      if (meta.length) el('p', box, meta.join('\n')).className = 'sb-small';
+    }
+    if (c.decisions?.length)
+      el('p', p, '本轮判断：' + c.decisions.map((d) => `${d.id || '事件'}→${d.reason}`).join('；')).className =
+        'sb-small';
+    if (c.book?.rejected?.length)
+      el('p', p, '已拦截候选：' + c.book.rejected.join('；')).className = 'sb-warn';
+    line('实际注入正文', c.actual || '（本轮无，或尚未到注入时机）');
+    const fail = [...c.ledger].reverse().find((e) => !['已完成', '后台规划中', '已占用'].includes(e.status));
+    line(
+      '最近一次失败原因',
+      fail
+        ? `${fail.status}${fail.diag?.message && fail.diag.message !== fail.status ? `（${fail.diag.message}）` : ''} · ${new Date(
+            fail.at || 0,
+          ).toLocaleString()}`
+        : '无',
+    );
+
+    el('h4', p, '诊断信息（脱敏）');
+    const latest = [...c.ledger].reverse().find((e) => e.diag);
+    const dpre = el('pre', p);
+    dpre.textContent = latest ? JSON.stringify(latest.diag, null, 2) : '暂无模型响应诊断。';
+    const rawBox = el('pre', p);
+    rawBox.hidden = true;
+    rawBox.textContent = '';
+    const diagBtn = el('div', p);
+    diagBtn.className = 'sb-btn-row';
+    button(diagBtn, '查看本次原始回复（临时）', () => {
+      rawBox.hidden = !rawBox.hidden;
+      const info = recentRaw.get(k);
+      rawBox.textContent = info
+        ? info.raw
+        : '（本次会话没有可查看的原始回复；刷新后不保留，除非你主动保存诊断。）';
+    });
+    button(diagBtn, '保存诊断', () =>
+      change((a) => {
+        const info = recentRaw.get(k);
+        a.savedDiag = { savedAt: Date.now(), diag: latest?.diag || {}, raw: info?.raw ?? '' };
+        a.message = '诊断已保存（含原始回复，请自行决定是否分享）';
+      }),
+    );
+    if (c.savedDiag)
+      button(diagBtn, '清除已保存诊断', () =>
+        change((a) => {
+          delete a.savedDiag;
+          a.message = '已清除保存的诊断';
+        }),
+      );
+    if (c.savedDiag) {
+      const sp = el('pre', p);
+      sp.textContent =
+        `已保存诊断（${new Date(c.savedDiag.savedAt).toLocaleString()}）：\n` +
+        JSON.stringify({ diag: c.savedDiag.diag, raw: c.savedDiag.raw }, null, 2);
+    }
+    el(
+      'p',
+      p,
+      '默认不保存完整回复；诊断只记录 HTTP、finish_reason、usage、解析阶段与是否截断。原始回复仅保存在当前页面内存，刷新即消失；只有你点击“保存诊断”才会连同原始回复写入本地。',
+    ).className = 'sb-small';
+
+    const usage = el('details', p);
+    el('summary', usage, `请求账本 · 次数与用量（${c.ledger.length} 次）`);
+    const bill = el('pre', usage);
+    bill.textContent = JSON.stringify(
+      c.ledger.map((e) => ({
+        type: e.type,
+        n: e.n,
+        end: e.end,
+        at: new Date(e.at || 0).toLocaleString(),
+        status: e.status,
+        model: e.model,
+        usage: e.usage || '未知',
+        diag: e.diag || null,
+      })),
+      null,
+      2,
+    );
+
+    el('h4', p, '操作');
+    const actions = el('div', p);
+    actions.className = 'sb-btn-row';
+    button(actions, '立即重新规划', () => startPlanning(s), { primary: true });
+    button(actions, c.away ? '恢复' : '导演离场', () =>
       change((a) => {
         if (a.away) resume(a, ctx().chat, identity(ctx().chat));
         else pause(a, ctx().chat);
       }),
     );
-    if (!c.away)
-      for (const t of ['手动', '初始化', '重试'])
-        button(root, t === '手动' ? '立即规划' : t, () => {
-          if (confirm('将发送已授权资料，单独计费。继续？')) void run(t);
-        });
-  }
-  const styleBox = section('选导演 · 作品方向');
-  field(styleBox, 'genre', '类型', ['', ...Object.keys(genres)]);
-  field(styleBox, 'reference', '作品参考 / 一句话混搭', 'long');
-  for (const [n, t] of [
-    ['romance', '感情比重'],
-    ['pace', '节奏'],
-    ['frequency', '干预倾向'],
-  ])
-    field(styleBox, n, t);
-  const desc = el('p', styleBox);
-  function refreshStyle() {
-    const a = scope();
-    const data = snapshot(a);
-    desc.textContent = style(recommend(a, data));
-  }
-  refreshStyle();
-  const network = section('连接 · 调用时机 · 预算');
-  el(
-    'p',
-    network,
-    '独立连接使用 OpenAI 兼容接口，浏览器直连。密钥仅在本页有效，刷新后需重填。',
-  );
-  const link = field(network, 'link', '连接', ['跟随', '独立']);
-  const custom = el('div',network);
-  custom.hidden = link.value !== '独立';
-  link.addEventListener('change',()=>custom.hidden = link.value !== '独立');
-  const address = field(custom,'url','接口地址');
-  address.placeholder = 'https://example.com/v1';
-  const secret = el('input',el('label',custom,'API 密钥'));
-  secret.type='password'; secret.autocomplete='new-password';
-  const keys = secrets.get(k) || new Map();
-  secrets.set(k,keys);
-  const models = el('select',custom);
-  models.setAttribute('aria-label','可用模型');
-  const model = field(custom,'model','模型 ID');
-  model.placeholder='可直接输入';
-  const hint = el('p',custom);
-  let generation=0;
-  function resetList(){
-    generation++;
-    models.replaceChildren(new Option('请选择模型',''));
-    models.hidden=true;
-    hint.textContent='';
-  }
-  function selectAddress(){
-    resetList(); secret.value=''; secret.placeholder='输入密钥';
-    try { if(keys.has(endpoint(address.value))) secret.placeholder='已设置 · 本页有效'; } catch {}
-  }
-  selectAddress();
-  address.addEventListener('change',selectAddress);
-  secret.oninput=()=>{
-    resetList();
-    try {
-      const base=endpoint(address.value);
-      const keyText=secret.value.trim().replace(/^Bearer\s+/i,'');
-      if(keyText) keys.set(base,keyText); else keys.delete(base);
-    } catch { hint.textContent='请先填写有效接口地址'; }
-  };
-  button(custom,'拉取模型',async()=>{
-    const seq=++generation;
-    try {
-      const base=endpoint(address.value), token=keys.get(base);
-      if(!token) throw Error('请先填写 API 密钥');
-      hint.textContent='正在获取模型…';
-      const data=await direct(base, token, 20);
-      if(seq!==generation || !custom.isConnected) return;
-      const ids=[...new Set((Array.isArray(data?.data)?data.data:[]).map(v=>clean(v?.id)).filter(Boolean))].sort();
-      models.replaceChildren(new Option('请选择模型',''),...ids.map(v=>new Option(v,v)));
-      models.hidden=!ids.length;
-      if(ids.includes(model.value)) models.value=model.value;
-      hint.textContent=ids.length ? `已加载 ${ids.length} 个模型` : '未返回模型列表，可手填 ID';
-    } catch(err) { if(seq===generation) hint.textContent=err.message; }
-  });
-  button(custom,'清除本聊天密钥',()=>{ keys.clear(); selectAddress(); });
-  models.onchange=()=>{ if(models.value){ model.value=models.value; model.onchange(); } };
-  field(network, 'mode', '触发', ['手动', '联动', '间隔']);
-  for (const [n, t, ...bounds] of [
-    ['temp', '温度', 0, 2, 0.1],
-    ['interval', '每 N 个有效回复', 1, 9999],
-    ['gap', '最少间隔（有效回复）', 0, 9999],
-    ['per100', '每百回复自动上限', 0, 100],
-    ['total', '本聊天总上限', 0, 99999],
-    ['input', '输入预算（UTF-8 字节 + 128）', 1, 200000],
-    ['output', '输出 token 上限', 1, 16000],
-    ['limit', '正文提示字数', 0, 120],
-    ['timeout', '超时秒数', 1, 300],
-    ['recent', '补带最近消息摘要范围', 0, 50],
-  ])
-    field(network, n, t, bounds);
-  const privacy = section('授权资料 · 手动补充');
-  el(
-    'p',
-    privacy,
-    '选中项可发给导演。更改资料授权会清除旧手记和提示。已读取 Yuzuki 时通常无需开启消息区块。',
-  );
-  for (const [n, t] of [
-    ['sendFacts', '摘要及手动补充'],
-    ['sendSetting', '精简设定'],
-    ['snapshots', '附带相关角色与设定快照（离场后排除）'],
-    ['sendNotes', '手记与关系观察'],
-    ['sendLines', '未结线'],
-    ['blocks', '允许从消息提取摘要区块'],
-  ])
-    field(privacy, n, t);
-  field(privacy, 'setting', '精简角色 / 玩家 / 世界设定', 'long');
-  field(privacy, 'manual', '手动摘要或纠正（注明来源）', 'long');
-  field(privacy, 'exclude', '剔除含以下文字的记录，每行一项', 'long');
-  el(
-    'p',
-    privacy,
-    '推荐可在本地参考卡、人设和世界，默认不会自动发送整张卡。检查室可查看摘选。填写精简设定才会随请求发送。',
-  );
-  const cuts = section('剪辑 · 封存与重开');
-  const word = el('input', cuts);
-  word.placeholder = '过程关键词，例如 对口供';
-  button(cuts, '封存', () =>
-    change((a) => {
-      if (clean(word.value)) {
-        a.cut = [...new Set([...a.cut, clean(word.value)])];
-        if (a.book) a.book.events = [];
-      }
-    }),
-  );
-  for (const w of c.cut)
-    button(cuts, `重开 · ${w}`, () => change((a) => (a.cut = a.cut.filter((v) => v !== w))));
-  const edit = section('导演提示词 · 六段合并');
-  const inputs = {};
-  const values = prompts(s);
-  for (const name of Object.keys(defaults)) {
-    inputs[name] = el('textarea', el('label', edit, name));
-    inputs[name].value = values[name];
-  }
-  function extract(v) {
-    return Object.fromEntries(
-      Object.keys(defaults).map((n) => {
-        if (typeof v[n] !== 'string' || (v[n] && !clean(v[n]))) throw Error();
-        return [n, v[n]];
-      }),
-    );
-  }
-  const draft = () => extract(Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, v.value])));
-  for (const [t, path] of [
-    ['保存全局', s.gk],
-    ['覆盖本卡', s.pk],
-  ])
-    button(edit, t, () =>
+    const cutRow = el('div', p);
+    cutRow.className = 'sb-field';
+    const cutInput = el('input', cutRow);
+    cutInput.placeholder = '过程关键词，例如 对口供';
+    cutInput.name = 'cutWord';
+    button(cutRow, '手动封存', () => {
+      const w = clean(cutInput.value || '');
+      if (!w) return notice(k, '请输入要封存的关键词');
       change((a) => {
-        put(path, draft());
+        a.cut = [...new Set([...(a.cut || []), w])];
         if (a.book) a.book.events = [];
-      }),
-    );
-  button(edit, '取消本卡覆盖', () => change(() => localStorage.removeItem(s.pk)));
-  button(edit, '本卡恢复默认', () => change(() => put(s.pk, defaults)));
-  button(edit, '全局恢复默认', () => change(() => put(s.gk, defaults)));
-  const io = el('textarea', edit);
-  io.placeholder = '仅含提示词的 JSON，导入后请再保存';
-  button(edit, '导出', () => (io.value = JSON.stringify(draft(), null, 2)));
-  button(edit, '导入', () => {
-    const v = extract(JSON.parse(io.value));
-    for (const n in inputs) inputs[n].value = v[n];
-  });
-  const usage = section('用量 · 请求账本');
-  const bill = el('pre', usage);
-  usage.ontoggle = () => {
-    if (!usage.open) return;
-    const a = scope().c;
-    bill.textContent = JSON.stringify(
-      a.ledger.map((e) => ({
-        ...e,
-        usage: e.usage || '未知',
-      })),
-      null,
-      2,
-    );
-  };
-  const audit = section('检查室 · 含剧透和敏感摘要');
-  el(
-    'p',
-    audit,
-    '不显示凭据，遮盖常见邮箱和手机号。摘要、人名及你的手记可能敏感，请勿直接分享。下次输入是当前快照，后台调用时会重新核对。',
-  );
-  const output = el('pre', audit);
-  function inspect() {
-    if (!audit.open) {
-      output.textContent = '';
+        a.message = '已封存过程关键词';
+      });
+    });
+  }
+
+  // ---------------- API ----------------
+  function panelApi(p) {
+    el(
+      'p',
+      p,
+      '独立连接使用 OpenAI 兼容 Chat Completions。API 密钥只保存在当前页面内存，不写入聊天、localStorage、导出方案或日志；刷新后需重填。方案只保存服务商、地址与模型。',
+    ).className = 'sb-small';
+    const linkRow = el('div', p);
+    linkRow.className = 'sb-radios';
+    for (const val of ['跟随', '独立']) {
+      const l = el('label', linkRow);
+      l.className = 'sb-radio';
+      const n = el('input', l);
+      n.type = 'radio';
+      n.name = 'link';
+      n.value = val;
+      n.checked = c.link === val;
+      el('span', l, val === '跟随' ? '跟随酒馆 API' : '使用独立 API');
+      n.addEventListener('change', () => {
+        if (!n.checked) return;
+        if (scope()?.k !== k) return mount();
+        change((a) => {
+          a.link = val;
+          a.message = '连接方式已保存';
+        });
+      });
+    }
+    if (c.link !== '独立') {
+      let dest;
+      try {
+        const t = route(x, c);
+        dest = `${t.chat_completion_source} · ${t.model}`;
+      } catch (e) {
+        dest = safeError(e);
+      }
+      el('p', p, `当前跟随酒馆 API：${dest}。使用宿主连接与同源端点，不复制正文预设。`);
       return;
     }
-    const now = scope(),
-      a = now.c,
-      data = snapshot(now);
-    let preview;
-    try {
-      preview = build(recommend(now, data), data.rows, prompts(now), route(now.x, a)).messages;
-    } catch (e) {
-      preview = safeError(e);
-    }
-    output.textContent = JSON.stringify(
-      {
-        下次输入: preview,
-        上次输入: a.last,
-        上次提交正文提示: a.actual || '无',
-        手记: a.book,
-        介入判断: a.decisions,
-        暂停区间: a.pauses,
-        来源: facts(data.rows),
-        仅本地摘选:
-          a.floor || a.away
-            ? undefined
-            : {
-                角色: clean(now.x.characters?.[now.x.characterId]?.description).slice(0, 500),
-                玩家: clean(now.x.powerUserSettings?.persona_description).slice(0, 300),
-                档案: data.profiles,
-                世界: data.world,
-              },
+    const schemes = readSchemes();
+    const grid = el('div', p);
+    grid.className = 'sb-grid';
+
+    const schemeRow = el('div', grid);
+    schemeRow.className = 'sb-field';
+    el('span', schemeRow, '已保存方案').className = 'sb-label';
+    const schemeSel = el('select', schemeRow);
+    schemeSel.name = 'scheme';
+    schemeSel.setAttribute('aria-label', '已保存方案');
+    schemeSel.add(new Option('（未选择）', ''));
+    for (const sc of schemes) schemeSel.add(new Option(`${sc.name} · ${sc.model || '未填模型'}`, sc.name));
+    schemeSel.value = c.scheme || '';
+    if (schemeSel.value !== (c.scheme || '')) schemeSel.value = '';
+    schemeSel.addEventListener('change', () => {
+      if (scope()?.k !== k) return mount();
+      const sc = readSchemes().find((v) => v.name === schemeSel.value);
+      if (!sc) return;
+      change((a) => {
+        a.scheme = sc.name;
+        a.provider = sc.provider;
+        a.url = sc.url;
+        a.model = sc.model;
+        a.link = '独立';
+        a.message = `已载入方案：${sc.name}`;
+      });
+    });
+
+    field(grid, 'provider', '服务商预设', {
+      type: 'select',
+      options: providers.map((v) => ({ value: v.id, label: v.name })),
+      onChange: (val) => {
+        if (scope()?.k !== k) return mount();
+        change((a) => {
+          const pr = providerById(val);
+          a.provider = val;
+          if (pr.url) a.url = pr.url;
+          a.message = '已选择服务商预设，可自行修改地址';
+        });
       },
-      (_, value) =>
-        typeof value === 'string'
-          ? value.replace(/[\w.+-]+@[\w.-]+\.\w+/g, '[邮箱]').replace(/\b1[3-9]\d{9}\b/g, '[号码]')
-          : value,
-      2,
-    );
+    });
+    field(grid, 'url', 'Base URL', {
+      placeholder: 'https://example.com/v1',
+      onChange: (val) => {
+        if (scope()?.k !== k) return mount();
+        if (val && /[?#@]/.test(val)) return notice(k, '地址不能包含查询参数、锚点或凭据');
+        change((a) => {
+          a.url = val.trim();
+          a.message = '已保存地址';
+        });
+      },
+    });
+    field(grid, 'model', '模型 ID（可手填）', {
+      placeholder: '拉取模型失败也可直接输入模型 ID',
+      onChange: (val) => {
+        if (scope()?.k !== k) return mount();
+        change((a) => {
+          a.model = val.trim();
+          a.message = '模型已保存';
+        });
+      },
+    });
+
+    const keys = secrets.get(k) || new Map();
+    secrets.set(k, keys);
+    const keyRow = el('div', grid);
+    keyRow.className = 'sb-field';
+    el('span', keyRow, 'API 密钥（仅本页内存）').className = 'sb-label';
+    const secret = el('input', keyRow);
+    secret.type = 'password';
+    secret.name = 'apiKey';
+    secret.autocomplete = 'new-password';
+    const keyState = el('span', keyRow);
+    keyState.className = 'sb-small';
+    let baseNow = '';
+    try {
+      baseNow = endpoint(c.url);
+    } catch {}
+    const tokNow = baseNow ? keys.get(baseNow) : '';
+    secret.placeholder = tokNow
+      ? `已设置（掩码 ${maskKey(tokNow)}）· 仅本页有效`
+      : '输入后按回车或移开焦点保存到本页内存';
+    keyState.textContent = tokNow ? `当前密钥掩码：${maskKey(tokNow)}` : '未设置';
+    secret.addEventListener('change', () => {
+      const raw = secret.value.trim().replace(/^Bearer\s+/i, '');
+      if (!raw) return;
+      try {
+        const base = endpoint(c.url);
+        keys.set(base, raw);
+        secret.value = '';
+        apiHint = '密钥已保存在当前页面内存（不落盘），界面只显示掩码。';
+        apiHintKind = 'ok';
+        mount();
+      } catch {
+        secret.value = '';
+        apiHint = '请先填写有效的 Base URL';
+        apiHintKind = 'error';
+        mount();
+      }
+    });
+
+    const modelRow = el('div', grid);
+    modelRow.className = 'sb-field';
+    el('span', modelRow, '选择已拉取的模型').className = 'sb-label';
+    const models = el('select', modelRow);
+    models.setAttribute('aria-label', '可用模型');
+    models.name = 'modelSelect';
+    let readyModels = [];
+    try {
+      readyModels = modelLists.get(endpoint(c.url)) || [];
+    } catch {}
+    models.add(new Option(readyModels.length ? '请选择模型' : '先填写 Base URL 与密钥后拉取模型', ''));
+    if (readyModels.length) {
+      models.replaceChildren(new Option('请选择模型', ''), ...readyModels.map((v) => new Option(v, v)));
+      if (readyModels.includes(c.model)) models.value = c.model;
+      models.hidden = false;
+    } else {
+      models.hidden = true;
+    }
+    models.addEventListener('change', () => {
+      if (!models.value) return;
+      if (scope()?.k !== k) return mount();
+      change((a) => {
+        a.model = models.value;
+        a.message = '模型已保存';
+      });
+    });
+
+    const hint = el('p', p);
+    hint.className = 'sb-hint ' + (apiHintKind === 'error' ? 'sb-warn' : apiHintKind === 'ok' ? 'sb-ok' : '');
+    hint.textContent = apiHint || '';
+
+    button(p, '拉取模型', async () => {
+      let base;
+      try {
+        base = endpoint(c.url);
+      } catch (e) {
+        apiHint = e.message;
+        apiHintKind = 'error';
+        return mount();
+      }
+      const tok = keys.get(base);
+      if (!tok) {
+        apiHint = '请先填写并保存 API 密钥';
+        apiHintKind = 'error';
+        return mount();
+      }
+      apiHint = '正在获取模型…';
+      apiHintKind = '';
+      mount();
+      try {
+        const ids = await fetchModels(base, tok, { timeout: 20 });
+        modelLists.set(base, ids);
+        apiHint = ids.length ? `已加载 ${ids.length} 个模型` : '未返回模型列表，可直接手填模型 ID';
+        apiHintKind = ids.length ? 'ok' : 'error';
+      } catch (e) {
+        apiHint = `拉取模型失败：${e.message}`;
+        apiHintKind = 'error';
+      }
+      if (shown === k) mount();
+    });
+
+    const nameRow = el('div', grid);
+    nameRow.className = 'sb-field';
+    el('span', nameRow, '新方案名称').className = 'sb-label';
+    const nameInput = el('input', nameRow);
+    nameInput.name = 'schemeName';
+    nameInput.placeholder = '例如：DeepSeek 导演';
+    const btnRow = el('div', p);
+    btnRow.className = 'sb-btn-row';
+    button(btnRow, '保存当前方案', () => {
+      if (!c.scheme) return notice(k, '请先填写新方案名称并用“保存为新方案”');
+      const list = readSchemes();
+      const sc = sanitizeScheme({ name: c.scheme, provider: c.provider, url: c.url, model: c.model });
+      const i = list.findIndex((v) => v.name === c.scheme);
+      if (i >= 0) list[i] = sc;
+      else list.push(sc);
+      put(schemesKey(), list);
+      change((a) => {
+        a.message = '方案已保存（不含密钥）';
+      });
+    });
+    button(btnRow, '保存为新方案', () => {
+      const name = (nameInput.value || '').trim().slice(0, 40);
+      if (!name) return notice(k, '请先填写新方案名称');
+      const list = readSchemes();
+      const sc = sanitizeScheme({ name, provider: c.provider, url: c.url, model: c.model });
+      const i = list.findIndex((v) => v.name === name);
+      if (i >= 0) list[i] = sc;
+      else list.push(sc);
+      put(schemesKey(), list);
+      change((a) => {
+        a.scheme = name;
+        a.message = '方案已保存（不含密钥）';
+      });
+    });
+    button(btnRow, '删除当前方案', () => {
+      if (!c.scheme) return notice(k, '当前没有选中的方案');
+      put(
+        schemesKey(),
+        readSchemes().filter((v) => v.name !== c.scheme),
+      );
+      change((a) => {
+        a.scheme = '';
+        a.message = '方案已删除';
+      });
+    });
+    button(btnRow, '清除本聊天密钥', () => {
+      keys.clear();
+      apiHint = '已清除本页内存中的密钥';
+      apiHintKind = 'ok';
+      mount();
+    });
+    el('p', p, '方案不保存密钥；刷新页面后需重填密钥。模型列表拉取失败时仍可在上方手填模型 ID。').className =
+      'sb-small';
   }
-  audit.ontoggle = inspect;
-  button(audit, '刷新预览', inspect);
+
+  // ---------------- 插件设置 ----------------
+  function panelSettings(p) {
+    el('h4', p, '预算与触发');
+    const grid = el('div', p);
+    grid.className = 'sb-grid';
+    field(grid, 'mode', '触发模式', { type: 'select', options: ['手动', '联动', '间隔'] });
+    field(grid, 'total', '本聊天总上限（次）', { type: 'number', min: 0, max: 99999, step: 1 });
+    field(grid, 'per100', '每百回复自动上限（次）', { type: 'number', min: 0, max: 100, step: 1 });
+    field(grid, 'interval', '间隔：每 N 个有效回复', { type: 'number', min: 1, max: 9999, step: 1 });
+    field(grid, 'gap', '最少间隔（有效回复）', { type: 'number', min: 0, max: 9999, step: 1 });
+    field(grid, 'input', '输入预算（UTF-8 字节 + 128）', { type: 'number', min: 1, max: 200000, step: 100 });
+    field(grid, 'output', '输出 token 上限', { type: 'number', min: 1, max: 16000, step: 50 });
+    field(grid, 'timeout', '超时（秒）', { type: 'number', min: 1, max: 300, step: 1 });
+    field(grid, 'temp', '温度', { type: 'number', min: 0, max: 2, step: 0.1 });
+    field(grid, 'recent', '补带最近消息的摘要（条）', { type: 'number', min: 0, max: 50, step: 1 });
+    field(grid, 'limit', '正文提示最大字数', { type: 'number', min: 0, max: 200, step: 1 });
+    checkbox(p, 'debug', '调试开关（控制台显示更多诊断细节）', !!c.debug, (checked) =>
+      change((a) => {
+        a.debug = checked;
+        a.message = '已保存';
+      }),
+    );
+    el('p', p, '只统计请求次数与接口报告的 prompt/completion 用量；不显示输入输出单价，费用请自行查看服务商账单。').className =
+      'sb-small';
+
+    el('h4', p, '导入 / 导出（脱敏）');
+    const area = el('textarea', p);
+    area.name = 'settingsExport';
+    area.rows = 5;
+    area.placeholder = '导出的设置 JSON（不含 API 密钥、手动补充、聊天资料和请求账本）';
+    const ioRow = el('div', p);
+    ioRow.className = 'sb-btn-row';
+    button(ioRow, '导出设置（脱敏）', () => {
+      area.value = JSON.stringify(exportSettings(c, prompts(s), readSchemes()), null, 2);
+    });
+    button(ioRow, '导入设置', () => {
+      let data;
+      try {
+        data = JSON.parse(area.value);
+      } catch {
+        return notice(k, '设置 JSON 解析失败');
+      }
+      const applied = importSettings({ ...c }, data, () => {});
+      change((a) => {
+        const { prompts: _p, schemes: _s, ...rest } = applied;
+        Object.assign(a, rest);
+        delete a.prompts;
+        delete a.schemes;
+        delete a.book;
+        delete a.last;
+        delete a.actual;
+        a.message = '已导入设置';
+      });
+      if (applied.prompts) {
+        put(s.gk, applied.prompts);
+        localStorage.removeItem(s.pk);
+      }
+      if (applied.schemes) put(schemesKey(), normalizeSchemes(applied.schemes));
+    });
+    button(ioRow, '恢复默认', () => {
+      if (!confirm('恢复默认会重置设置、风格与提示词模块，并清除当前手记（不影响 Yuzuki 与聊天数据）。继续？'))
+        return;
+      put(s.gk, { ...defaults });
+      localStorage.removeItem(s.pk);
+      change((a) => {
+        const d = initial();
+        for (const keyName of [
+          'mode',
+          'total',
+          'per100',
+          'interval',
+          'gap',
+          'input',
+          'output',
+          'timeout',
+          'temp',
+          'recent',
+          'limit',
+          'genre',
+          'reference',
+          'pace',
+          'frequency',
+          'romance',
+          'offscreen',
+          'debug',
+        ])
+          a[keyName] = d[keyName];
+        a.tags = [];
+        a.perm = { ...defaultPerm };
+        a.worldbook = { books: {} };
+        a.base = ctx().chat.length;
+        delete a.book;
+        delete a.last;
+        delete a.actual;
+        a.message = '已恢复默认';
+      });
+    });
+  }
+
+  if (activeTab === 'director') panelDirector(panel);
+  else if (activeTab === 'permission') panelPermission(panel);
+  else if (activeTab === 'console') panelConsole(panel);
+  else if (activeTab === 'api') panelApi(panel);
+  else panelSettings(panel);
+
+  const newList = root.querySelector('.sb-wb-list');
+  if (newList) newList.scrollTop = wbScroll;
+  if (activeTab === 'permission' && !wbTried) {
+    wbTried = true;
+    wbLoading = true;
+    setTimeout(() => {
+      if (live) ensureWorldbooks().catch(() => {});
+    }, 0);
+  }
   status();
 }
+
 function init() {
   const x = ctx(),
     container = document.querySelector('#extensions_settings2,#extensions_settings');
@@ -645,11 +1611,9 @@ function init() {
     return;
   account = x.accountStorage.getItem(id) || crypto.randomUUID();
   x.accountStorage.setItem(id, account);
-  root = el('details', container);
+  root = el('div', container);
   root.id = id;
-  root.ontoggle = () => {
-    if (root.open) mount();
-  };
+  root.className = 'sb-root';
   window.silentBandDirectorIntercept = intercept;
   function on(name, fn) {
     const event = x.eventTypes[name];

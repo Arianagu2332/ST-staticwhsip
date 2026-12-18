@@ -1,37 +1,169 @@
 #silent-band {
   --sb-accent: #dbbd87;
+  --sb-bg: #191c21;
+  --sb-card: #20252c;
+  --sb-input: #272d35;
+  --sb-line: #ffffff26;
+  --sb-text: #ede7dc;
+  --sb-muted: #b9c0c8;
+  --sb-danger: #f0a48f;
+  --sb-ok: #9fd6a8;
   margin: 8px 0;
   padding: 10px 12px;
   border: 1px solid #96836080;
   border-radius: 10px;
-  background: #191c21;
-  color: #ede7dc;
-  font:
-    14px/1.6 system-ui,
-    sans-serif;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  font: 14px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
   overflow-wrap: anywhere;
+}
+#silent-band .sb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+#silent-band .sb-title {
+  flex: 1 1 auto;
+  color: var(--sb-accent);
+  font-weight: 650;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#silent-band .sb-ver {
+  font-size: 12px;
+  color: var(--sb-muted);
+  font-weight: 400;
+}
+#silent-band .sb-close {
+  flex: 0 0 auto;
+}
+#silent-band .sb-enable {
+  margin: 2px 0 6px;
+}
+#silent-band .sb-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--sb-line);
+  margin: 4px 0 8px;
+  padding-bottom: 6px;
+}
+#silent-band .sb-tab {
+  margin: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--sb-muted);
+}
+#silent-band .sb-tab.is-active {
+  color: var(--sb-accent);
+  border-color: var(--sb-accent);
+  background: #dbbd8714;
+}
+#silent-band .sb-panel {
+  padding: 2px 0 4px;
+}
+#silent-band h3,
+#silent-band h4,
+#silent-band h5 {
+  margin: 10px 0 4px;
+  color: var(--sb-accent);
+  font-size: 14px;
+}
+#silent-band h3 {
+  font-size: 15px;
+}
+#silent-band h5 {
+  color: var(--sb-text);
+  font-size: 13px;
+}
+#silent-band details {
+  border-top: 1px solid var(--sb-line);
+  margin-top: 8px;
+  padding: 4px 0;
 }
 #silent-band summary {
   cursor: pointer;
   color: var(--sb-accent);
-  font-weight: 650;
-  padding: 6px 0;
+  font-weight: 600;
+  padding: 5px 0;
 }
-#silent-band details {
-  border-top: 1px solid #ffffff22;
-  margin-top: 8px;
-  padding: 4px 0;
+#silent-band .sb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 2px 12px;
+  align-items: start;
 }
-#silent-band label {
+#silent-band label.sb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0;
+  width: 100%;
+}
+#silent-band .sb-label {
+  font-size: 13px;
+  color: var(--sb-muted);
+}
+#silent-band label.sb-check,
+#silent-band label.sb-radio {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  margin: 6px 0;
+  cursor: pointer;
+  min-height: 34px;
+  padding: 3px 6px;
+  margin: 2px 0;
+  border-radius: 6px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  text-align: left;
+}
+#silent-band label.sb-check:hover,
+#silent-band label.sb-radio:hover {
+  background: #ffffff0c;
+}
+#silent-band label.sb-check:has(input:checked) {
+  color: var(--sb-accent);
+}
+#silent-band input[type='checkbox'],
+#silent-band input[type='radio'] {
+  appearance: auto !important;
+  -webkit-appearance: checkbox;
+  accent-color: var(--sb-accent);
+  cursor: pointer;
+  display: inline-block !important;
+  flex: 0 0 auto;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px;
+  opacity: 1 !important;
+  position: static !important;
+  pointer-events: auto !important;
+  padding: 0;
+  margin: 0;
+  visibility: visible !important;
+}
+#silent-band input[type='radio'] {
+  -webkit-appearance: radio;
+  border-radius: 50%;
+}
+#silent-band .sb-tags,
+#silent-band .sb-checks,
+#silent-band .sb-radios {
+  display: flex;
   flex-wrap: wrap;
+  gap: 2px 10px;
+}
+#silent-band .sb-radios {
+  margin: 6px 0;
 }
 #silent-band :is(button, input, textarea, select) {
-  background: #272d35;
+  background: var(--sb-input);
   color: inherit;
   border: 1px solid #ffffff36;
   padding: 6px;
@@ -40,6 +172,12 @@
   font: inherit;
   box-sizing: border-box;
 }
+#silent-band input[type='checkbox'],
+#silent-band input[type='radio'] {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
 #silent-band button {
   cursor: pointer;
   margin: 3px 5px 3px 0;
@@ -47,50 +185,183 @@
 #silent-band button:hover {
   border-color: var(--sb-accent);
 }
-#silent-band button:first-of-type {
+#silent-band button.sb-primary {
   color: var(--sb-accent);
+  border-color: var(--sb-accent);
+  font-weight: 600;
+  padding: 7px 14px;
+}
+#silent-band .sb-start {
+  margin: 10px 0 4px;
+  text-align: center;
+}
+#silent-band .sb-start button {
+  min-width: 140px;
+  margin: 0;
+}
+#silent-band .sb-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
 }
 #silent-band input[type='number'] {
-  width: 95px;
+  width: 110px;
 }
-#silent-band [hidden] { display: none !important; }
-#silent-band label:has(input[type='checkbox']) {
-  cursor: pointer;
-  min-height: 36px;
-  flex-wrap: nowrap;
-  padding: 3px 6px;
+#silent-band input[type='password'] {
+  width: 100%;
+  letter-spacing: 1px;
 }
-#silent-band label:has(input:checked) { color: var(--sb-accent); }
-#silent-band label input[type='checkbox'] {
-  appearance: auto !important;
-  accent-color: var(--sb-accent);
-  cursor: pointer;
-  display: block !important;
-  flex: 0 0 21px;
-  width: 21px !important;
-  height: 21px !important;
-  opacity: 1 !important;
-  position: static !important;
-  pointer-events: auto !important;
-  padding: 0;
+#silent-band [hidden] {
+  display: none !important;
 }
 #silent-band textarea {
   width: 100%;
-  min-height: 64px;
+  min-height: 60px;
   resize: vertical;
 }
 #silent-band pre {
   white-space: pre-wrap;
-  max-height: 42vh;
+  max-height: 40vh;
   overflow: auto;
   background: #10151b;
   padding: 9px;
-  font: 13px/1.65 monospace;
+  border-radius: 6px;
+  font: 12.5px/1.6 ui-monospace, Consolas, monospace;
   word-break: break-word;
+  margin: 5px 0;
 }
 #silent-band p {
   font-size: 13px;
   color: #c2c8cf;
-  margin: 7px 0;
+  margin: 6px 0;
   white-space: pre-line;
+}
+#silent-band .sb-small {
+  font-size: 12px;
+  color: var(--sb-muted);
+  white-space: pre-line;
+}
+#silent-band .sb-warn {
+  color: var(--sb-danger);
+}
+#silent-band .sb-ok {
+  color: var(--sb-ok);
+}
+#silent-band .sb-hint {
+  font-size: 12.5px;
+  min-height: 1em;
+  color: var(--sb-muted);
+}
+#silent-band .sb-wb-list {
+  max-height: 190px;
+  overflow: auto;
+  border: 1px solid var(--sb-line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: #14181d;
+  margin: 6px 0;
+}
+#silent-band .sb-wb-book {
+  border-bottom: 1px dashed var(--sb-line);
+  padding: 2px 0 4px;
+}
+#silent-band .sb-wb-book:last-child {
+  border-bottom: 0;
+}
+#silent-band .sb-wb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#silent-band .sb-wb-head label.sb-check {
+  flex: 1 1 auto;
+}
+#silent-band .sb-wb-entries {
+  margin: 2px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--sb-line);
+}
+#silent-band .sb-wb-entries label.sb-check {
+  font-size: 12.5px;
+  min-height: 28px;
+  color: var(--sb-muted);
+  white-space: normal;
+}
+#silent-band .sb-kv {
+  border: 1px solid var(--sb-line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: #14181d;
+}
+#silent-band .sb-kv-row {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--sb-line);
+  font-size: 13px;
+}
+#silent-band .sb-kv-row:last-child {
+  border-bottom: 0;
+}
+#silent-band .sb-k {
+  flex: 0 0 108px;
+  color: var(--sb-accent);
+}
+#silent-band .sb-v {
+  flex: 1 1 auto;
+  white-space: pre-line;
+}
+#silent-band .sb-line,
+#silent-band .sb-event {
+  border: 1px solid var(--sb-line);
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin: 5px 0;
+  background: #14181d;
+}
+#silent-band .sb-line-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#silent-band .sb-line-body {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  white-space: pre-line;
+}
+#silent-band .sb-tab button,
+#silent-band button.sb-tab {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 640px) {
+  #silent-band {
+    padding: 8px;
+    font-size: 13px;
+  }
+  #silent-band .sb-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  #silent-band .sb-grid {
+    grid-template-columns: 1fr;
+  }
+  #silent-band .sb-kv-row {
+    flex-direction: column;
+    gap: 1px;
+  }
+  #silent-band .sb-k {
+    flex: none;
+  }
+  #silent-band .sb-wb-list {
+    max-height: 230px;
+  }
+  #silent-band .sb-start button {
+    width: 100%;
+  }
 }
