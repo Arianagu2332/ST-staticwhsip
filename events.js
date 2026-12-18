@@ -44,7 +44,7 @@ export function validEvent(e) {
       return false;
     for (const k of extraKeys) {
       if (e[k] === undefined) continue;
-      if (typeof e[k] !== 'string' || !e[k].trim() || e[k].length > 200 || unsafe.test(e[k])) return false;
+      if (typeof e[k] !== 'string' || !e[k].trim() || e[k].length > 240 || metadataUnsafe.test(e[k])) return false;
     }
     return true;
   }
