@@ -62,9 +62,38 @@ const wbCache = new Map(),
 
 const key = (...parts) => `${id}:${account}:${JSON.stringify(parts)}`;
 const schemesKey = () => `${id}:${account}:schemes`;
+const keysKey = () => `${id}:${account}:keys`;
+const rememberKeyPref = () => `${id}:${account}:rememberKey`;
 const get = (k, d) => JSON.parse(localStorage.getItem(k) ?? 'null') ?? d;
 const put = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const clear = () => ctx().setExtensionPrompt(id, '', 1, 1, false, 0);
+const rememberKey = () => {
+  try {
+    return get(rememberKeyPref(), true) !== false;
+  } catch {
+    return true;
+  }
+};
+function persistSecrets() {
+  try {
+    if (!rememberKey() || !secrets.size) {
+      localStorage.removeItem(keysKey());
+      return true;
+    }
+    localStorage.setItem(keysKey(), JSON.stringify(Object.fromEntries(secrets)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function storedKeyOf(base) {
+  try {
+    const all = JSON.parse(localStorage.getItem(keysKey()) ?? 'null');
+    return all && typeof all === 'object' && typeof all[base] === 'string' ? all[base] : '';
+  } catch {
+    return '';
+  }
+}
 const el = (tag, parent, text) => {
   const n = document.createElement(tag);
   if (text != null) n.textContent = text;
@@ -321,7 +350,7 @@ async function run(type = '自动') {
       const before = version(s, rows);
       const recommended = recommend(s, data);
       const target = route(x, c);
-      const token = c.link === '独立' ? secrets.get(k)?.get(target.custom_url) : null;
+      const token = c.link === '独立' ? secrets.get(target.custom_url) : null;
       if (c.link === '独立' && !token) return notice(k, '请先填写独立 API 密钥，未发送');
       const current = () => {
         try {
@@ -1246,7 +1275,7 @@ function mount(preserveScroll = true) {
     el(
       'p',
       p,
-      '独立连接使用 OpenAI 兼容 Chat Completions。API 密钥只保存在当前页面内存，不写入聊天、localStorage、导出方案或日志；刷新后需重填。方案只保存服务商、地址与模型。',
+      '独立连接使用 OpenAI 兼容 Chat Completions。API 密钥默认只保存在本机浏览器中（刷新页面后仍可用）；界面只显示掩码，不上传到插件服务器，也不会写进方案、导出设置或请求诊断。共用设备可关闭下方“在本机记住密钥”。',
     ).className = 'sb-small';
     const linkRow = el('div', p);
     linkRow.className = 'sb-radios';
@@ -1342,11 +1371,9 @@ function mount(preserveScroll = true) {
       },
     });
 
-    const keys = secrets.get(k) || new Map();
-    secrets.set(k, keys);
     const keyRow = el('div', grid);
     keyRow.className = 'sb-field';
-    el('span', keyRow, 'API 密钥（仅本页内存）').className = 'sb-label';
+    el('span', keyRow, 'API 密钥（本机保存，仅显示掩码）').className = 'sb-label';
     const secret = el('input', keyRow);
     secret.type = 'password';
     secret.name = 'apiKey';
@@ -1357,20 +1384,37 @@ function mount(preserveScroll = true) {
     try {
       baseNow = endpoint(c.url);
     } catch {}
-    const tokNow = baseNow ? keys.get(baseNow) : '';
+    const tokNow = baseNow ? secrets.get(baseNow) : '';
+    const remembers = rememberKey();
+    const storedNow = tokNow && storedKeyOf(baseNow) === tokNow;
     secret.placeholder = tokNow
-      ? `已设置（掩码 ${maskKey(tokNow)}）· 仅本页有效`
-      : '输入后按回车或移开焦点保存到本页内存';
-    keyState.textContent = tokNow ? `当前密钥掩码：${maskKey(tokNow)}` : '未设置';
+      ? storedNow
+        ? `已保存（掩码 ${maskKey(tokNow)}）· 刷新后仍可用`
+        : `已设置（掩码 ${maskKey(tokNow)}）· 仅本页有效`
+      : remembers
+        ? '输入后按回车或移开焦点保存到本机浏览器'
+        : '输入后按回车或移开焦点（仅本页内存）';
+    keyState.textContent = tokNow
+      ? `当前密钥掩码：${maskKey(tokNow)}${storedNow ? '（已保存在本机浏览器）' : '（仅本页内存，未写入本机）'}`
+      : '未设置';
     secret.addEventListener('change', () => {
       const raw = secret.value.trim().replace(/^Bearer\s+/i, '');
       if (!raw) return;
       try {
         const base = endpoint(c.url);
-        keys.set(base, raw);
+        secrets.set(base, raw);
+        const kept = persistSecrets();
         secret.value = '';
-        apiHint = '密钥已保存在当前页面内存（不落盘），界面只显示掩码。';
-        apiHintKind = 'ok';
+        if (!rememberKey()) {
+          apiHint = '已关闭“在本机记住密钥”：密钥仅保存在当前页面内存，刷新后需重填。';
+          apiHintKind = 'ok';
+        } else if (kept) {
+          apiHint = `密钥已保存在本机浏览器（掩码 ${maskKey(raw)}），刷新页面后仍可使用；界面只显示掩码。`;
+          apiHintKind = 'ok';
+        } else {
+          apiHint = '浏览器拒绝写入本地存储，密钥仅保存在当前页面内存，刷新后需重填。';
+          apiHintKind = 'error';
+        }
         mount();
       } catch {
         secret.value = '';
@@ -1378,6 +1422,36 @@ function mount(preserveScroll = true) {
         apiHintKind = 'error';
         mount();
       }
+    });
+
+    const rememberLabel = el('label', p);
+    rememberLabel.className = 'sb-check';
+    const rememberBox = el('input', rememberLabel);
+    rememberBox.type = 'checkbox';
+    rememberBox.name = 'rememberKey';
+    rememberBox.checked = remembers;
+    el('span', rememberLabel, '在本机记住密钥（刷新页面后仍可用；只存于当前浏览器，不上传，也不写进方案或导出）');
+    rememberBox.addEventListener('change', () => {
+      if (scope()?.k !== k) return mount(false);
+      try {
+        put(rememberKeyPref(), rememberBox.checked);
+      } catch {}
+      if (!rememberBox.checked) {
+        try {
+          localStorage.removeItem(keysKey());
+        } catch {}
+        apiHint = '已关闭本机保存：密钥已从本机清除，当前页面仍可用，刷新后需重填。';
+        apiHintKind = 'ok';
+      } else {
+        const ok = persistSecrets();
+        apiHint = ok
+          ? secrets.size
+            ? '已开启本机保存，当前页面的密钥已写入本机浏览器。'
+            : '已开启本机保存；输入密钥后会自动写入本机浏览器。'
+          : '已开启本机保存，但浏览器拒绝写入本地存储，密钥只能在当前页面内存中使用。';
+        apiHintKind = ok ? 'ok' : 'error';
+      }
+      mount();
     });
 
     const modelRow = el('div', grid);
@@ -1420,7 +1494,7 @@ function mount(preserveScroll = true) {
         apiHintKind = 'error';
         return mount();
       }
-      const tok = keys.get(base);
+      const tok = secrets.get(base);
       if (!tok) {
         apiHint = '请先填写并保存 API 密钥';
         apiHintKind = 'error';
@@ -1486,14 +1560,20 @@ function mount(preserveScroll = true) {
         a.message = '方案已删除';
       });
     });
-    button(btnRow, '清除本聊天密钥', () => {
-      keys.clear();
-      apiHint = '已清除本页内存中的密钥';
+    button(btnRow, '清除本机密钥', () => {
+      secrets.clear();
+      try {
+        localStorage.removeItem(keysKey());
+      } catch {}
+      apiHint = '已清除本机与当前页面内存中的密钥';
       apiHintKind = 'ok';
       mount();
     });
-    el('p', p, '方案不保存密钥；刷新页面后需重填密钥。模型列表拉取失败时仍可在上方手填模型 ID。').className =
-      'sb-small';
+    el(
+      'p',
+      p,
+      '密钥默认保存在本机浏览器（localStorage）中，界面只显示掩码；方案与导出设置不包含密钥。模型列表拉取失败时仍可在上方手填模型 ID。',
+    ).className = 'sb-small';
   }
 
   // ---------------- 插件设置 ----------------
@@ -1628,6 +1708,23 @@ function init() {
     return;
   account = x.accountStorage.getItem(id) || crypto.randomUUID();
   x.accountStorage.setItem(id, account);
+  // 从本机浏览器恢复已保存的 API 密钥（只用于独立连接；不进入方案、导出或聊天记录）。
+  secrets.clear();
+  if (rememberKey()) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(keysKey()) ?? 'null');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [base, token] of Object.entries(raw)) {
+          if (typeof base === 'string' && base && typeof token === 'string' && token)
+            secrets.set(base, token);
+        }
+      }
+    } catch {}
+  } else {
+    try {
+      localStorage.removeItem(keysKey());
+    } catch {}
+  }
   // 界面字体（TsangerYuYangT W03）：style.css 里已有 @import，但字体 CDN 会对带本地
   // Referer 的请求返回 204，这里再以 no-referrer 挂一份只含 @font-face 的样式表确保生效；
   // 加载失败时由 CSS 字体栈自动回退系统字体，不影响功能。
