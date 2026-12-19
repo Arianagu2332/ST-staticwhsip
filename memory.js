@@ -1,8 +1,13 @@
 // No calls into Yuzuki's state loader, parser, generators or reconciliation hooks.
 export function clean(value) {
-  if (typeof value !== 'string' || /[<>]|\{\{|```|javascript:|\b(?:sk-|Bearer\s)[\w-]{6,}/i.test(value))
-    return '';
-  return value.trim();
+  if (typeof value !== 'string' || /\b(?:sk-|Bearer\s)[\w-]{6,}/i.test(value)) return '';
+  return value
+    .replace(/[<>]/g, '')
+    .replace(/\{\{/g, '｛｛')
+    .replace(/\}\}/g, '｝｝')
+    .replace(/\`\`\`/g, '')
+    .replace(/javascript:/gi, '')
+    .trim();
 }
 
 /** Sanitize explicitly authorized long-form documents (card, persona, chat text, worldbook). */
@@ -36,7 +41,9 @@ export function detectWorldbookNames(ctx, win = typeof window !== 'undefined' ? 
     if (win) push(win.world_names);
     if (win && win.worldInfo && typeof win.worldInfo === 'object' && !Array.isArray(win.worldInfo)) {
       // Some hosts keep a map of loaded books on window.worldInfo.
-      const keys = Object.keys(win.worldInfo).filter((k) => win.worldInfo[k] && typeof win.worldInfo[k] === 'object');
+      const keys = Object.keys(win.worldInfo).filter(
+        (k) => win.worldInfo[k] && typeof win.worldInfo[k] === 'object',
+      );
       if (keys.length && !keys.includes('entries')) push(keys);
     }
     if (ctx?.worldbooks && typeof ctx.worldbooks === 'object' && !Array.isArray(ctx.worldbooks)) {
@@ -50,7 +57,9 @@ function normEntry(entry, key) {
   const uid = String(entry?.uid ?? key ?? '');
   return {
     uid,
-    comment: String(entry?.comment ?? entry?.name ?? entry?.key?.[0] ?? '').trim().slice(0, 80),
+    comment: String(entry?.comment ?? entry?.name ?? entry?.key?.[0] ?? '')
+      .trim()
+      .slice(0, 80),
     content: String(entry?.content ?? '').trim(),
     disable: !!entry?.disable,
     order: Number.isFinite(entry?.order) ? entry.order : 100,
@@ -102,7 +111,8 @@ export function read(ctx, y, blocksOrOptions = false, legacySnapshots = false) {
   function add(range, kind, source, text, scope, speaker, extra = {}) {
     const { start: a, end: b } = range || {};
     if (![a, b].every(Number.isSafeInteger) || a < 0 || b <= a || b > ctx.chat.length || !clean(text)) return;
-    if ([scope, range.floorScope].some((s) => s && (s.kind !== 'session' || s.id !== state?.sessionId))) return;
+    if ([scope, range.floorScope].some((s) => s && (s.kind !== 'session' || s.id !== state?.sessionId)))
+      return;
     rows.push({
       a,
       b,
@@ -132,20 +142,12 @@ export function read(ctx, y, blocksOrOptions = false, legacySnapshots = false) {
           (m.text && m.text.replace(/\s/g, '') !== text.replace(/\s/g, ''))
         )
           return;
-        add(
-          m.sourceRange,
-          'floor',
-          cat === 'main' ? '主线摘要' : '支线摘要',
-          text,
-          m.floorScope,
-          undefined,
-          {
-            cat,
-            cats: ['floor', cat],
-            label: cat === 'main' ? '主线摘要' : '支线摘要',
-            ...(m.source ? { channel: m.source } : {}),
-          },
-        );
+        add(m.sourceRange, 'floor', cat === 'main' ? '主线摘要' : '支线摘要', text, m.floorScope, undefined, {
+          cat,
+          cats: ['floor', cat],
+          label: cat === 'main' ? '主线摘要' : '支线摘要',
+          ...(m.source ? { channel: m.source } : {}),
+        });
       });
     }
   }
@@ -168,7 +170,10 @@ export function read(ctx, y, blocksOrOptions = false, legacySnapshots = false) {
         s.summary,
         s.floorScope || r.floorScope,
         clean(r.values?.核心角色) || '主线总结',
-        { cat: kind === 'summary' ? 'summary25' : 'summary100', cats: [kind === 'summary' ? 'summary25' : 'summary100'] },
+        {
+          cat: kind === 'summary' ? 'summary25' : 'summary100',
+          cats: [kind === 'summary' ? 'summary25' : 'summary100'],
+        },
       );
     }
   }
@@ -177,7 +182,10 @@ export function read(ctx, y, blocksOrOptions = false, legacySnapshots = false) {
       if (m.is_user || m.is_system) return;
       for (const [, block] of String(m.mes).matchAll(/<Memory>([\s\S]*?)<\/Memory>/gi)) {
         for (const [, field, text] of block.matchAll(/^#(主线摘要|支线摘要)[：: \t]*([^#]*)/gm))
-          add({ start: i, end: i + 1 }, 'floor', field, text, undefined, undefined, { cat: 'blocks', cats: ['blocks'] });
+          add({ start: i, end: i + 1 }, 'floor', field, text, undefined, undefined, {
+            cat: 'blocks',
+            cats: ['blocks'],
+          });
       }
     });
   const missingTables = [
@@ -291,7 +299,10 @@ export function read(ctx, y, blocksOrOptions = false, legacySnapshots = false) {
     }
     if (perm.persona) {
       const desc = docClean(
-        ctx.powerUserSettings?.persona_description || ctx.persona_description || ctx.userPersona?.description || '',
+        ctx.powerUserSettings?.persona_description ||
+          ctx.persona_description ||
+          ctx.userPersona?.description ||
+          '',
         4000,
       );
       if (desc)

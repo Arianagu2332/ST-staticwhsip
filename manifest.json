@@ -7,5 +7,5 @@
   "css": "style.css",
   "generate_interceptor": "silentBandDirectorIntercept",
   "author": "无声频段",
-  "version": "0.5.1"
+  "version": "0.5.2"
 }

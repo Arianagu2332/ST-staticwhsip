@@ -127,9 +127,7 @@ function migrate(raw) {
     c.perm.blocks = raw.blocks === true;
   }
   c.worldbook =
-    raw.worldbook && typeof raw.worldbook === 'object' && raw.worldbook.books
-      ? raw.worldbook
-      : { books: {} };
+    raw.worldbook && typeof raw.worldbook === 'object' && raw.worldbook.books ? raw.worldbook : { books: {} };
   if (!Array.isArray(c.tags)) c.tags = [];
   if (!Array.isArray(c.cut)) c.cut = [];
   if (!Array.isArray(c.ledger)) c.ledger = [];
@@ -216,15 +214,7 @@ function reconcile(s) {
   return data;
 }
 function version(s, rows) {
-  return JSON.stringify([
-    epoch,
-    s.k,
-    identity(s.x.chat),
-    rows,
-    prompts(s),
-    route(s.x, s.c),
-    s.c.rev,
-  ]);
+  return JSON.stringify([epoch, s.k, identity(s.x.chat), rows, prompts(s), route(s.x, s.c), s.c.rev]);
 }
 function safeError(e) {
   return /^(仅支持|不支持|请指定|请先配置|自定义地址|缺少授权|预算耗尽|超过输入|超时|请求超时|请求已取消|权限不足|模型拒绝|响应被截断|空响应|JSON 解析失败|字段缺失|独立连接|HTTP |网络或跨域|返回格式|请先填写|请先选择|设置文件|方案)/.test(
@@ -263,7 +253,11 @@ async function requestJsonHost(url, options, seconds) {
       throw err;
     }
     if (data && typeof data === 'object')
-      Object.defineProperty(data, '__httpStatus', { value: res.status, enumerable: false, configurable: true });
+      Object.defineProperty(data, '__httpStatus', {
+        value: res.status,
+        enumerable: false,
+        configurable: true,
+      });
     return data;
   } finally {
     clearTimeout(timer);
@@ -379,8 +373,7 @@ async function run(type = '自动') {
           : (body, seconds) => sendHost(body, seconds),
         current,
         save(entry, extra) {
-          if (extra?.raw !== undefined)
-            recentRaw.set(k, { raw: extra.raw, at: entry?.at ?? Date.now() });
+          if (extra?.raw !== undefined) recentRaw.set(k, { raw: extra.raw, at: entry?.at ?? Date.now() });
           if (!entry) {
             c.message = '后台规划中';
             put(k, c);
@@ -529,6 +522,9 @@ function mount(preserveScroll = true) {
   const oldList = root.querySelector?.('.sb-wb-list');
   if (oldList) wbScroll = oldList.scrollTop;
   const prevScroll = preserveScroll ? root.scrollTop : 0;
+  const active = document.activeElement;
+  const activeName = active?.name || active?.dataset?.tab || '';
+  if (active && root.contains(active)) active.blur();
   root.replaceChildren();
   const shell = el('div', root);
   shell.className = 'sb-shell';
@@ -642,7 +638,13 @@ function mount(preserveScroll = true) {
       if (opts.placeholder) n.placeholder = opts.placeholder;
     } else {
       n = el('input', wrap);
-      n.type = opts.type || 'text';
+      const numeric = opts.type === 'number';
+      n.type = numeric ? 'text' : opts.type || 'text';
+      if (numeric) {
+        n.inputMode = opts.step && Number(opts.step) < 1 ? 'decimal' : 'numeric';
+        n.pattern = opts.step && Number(opts.step) < 1 ? '[0-9]+([.][0-9]+)?' : '[0-9]+';
+        n.autocomplete = 'off';
+      }
       n.value = c[name] ?? '';
       if (opts.placeholder) n.placeholder = opts.placeholder;
       if (opts.min != null) n.min = opts.min;
@@ -703,26 +705,20 @@ function mount(preserveScroll = true) {
   // Header enable checkbox
   const enableRow = el('div', shell);
   enableRow.className = 'sb-enable';
-  checkbox(
-    enableRow,
-    'enabled',
-    '启用导演规划',
-    !!c.enabled,
-    (checked) => {
-      change((a) => {
-        a.enabled = checked;
-        a.away = false;
-        a.base = ctx().chat.length;
-        a.history = identity(ctx().chat);
-        if (!a.enabled) reset(a, ctx().chat, '导演已关闭');
-        else {
-          if (a.closed) a.floor = a.base;
-          a.message = '从当前继续，不追跑';
-        }
-        a.closed = true;
-      });
-    },
-  );
+  checkbox(enableRow, 'enabled', '启用导演规划', !!c.enabled, (checked) => {
+    change((a) => {
+      a.enabled = checked;
+      a.away = false;
+      a.base = ctx().chat.length;
+      a.history = identity(ctx().chat);
+      if (!a.enabled) reset(a, ctx().chat, '导演已关闭');
+      else {
+        if (a.closed) a.floor = a.base;
+        a.message = '从当前继续，不追跑';
+      }
+      a.closed = true;
+    });
+  });
   const statusLine = el('p', shell);
   statusLine.dataset.status = '';
 
@@ -761,7 +757,10 @@ function mount(preserveScroll = true) {
     grid.className = 'sb-grid';
     field(grid, 'genre', '风格预设', {
       type: 'select',
-      options: [{ value: '', label: '自定义 / 随境推荐' }, ...Object.keys(genres).map((g) => ({ value: g, label: g }))],
+      options: [
+        { value: '', label: '自定义 / 随境推荐' },
+        ...Object.keys(genres).map((g) => ({ value: g, label: g })),
+      ],
     });
     field(grid, 'pace', '叙事节奏', { type: 'select', options: ['慢热', '自然', '紧凑'] });
     field(grid, 'frequency', '导演主动性', { type: 'select', options: ['克制', '适中', '主动'] });
@@ -922,8 +921,11 @@ function mount(preserveScroll = true) {
     el('h4', p, 'Yuzuki 摘要（只读现成摘要；不调用它的生成、向量化或内置导演）');
     const data = snapshot(s);
     if (data.missing?.length)
-      el('p', p, `检测到缺失资料表：${data.missing.join('、')}。可在下方手动补充，或确认 Yuzuki 当前存档已开启。`).className =
-        'sb-warn';
+      el(
+        'p',
+        p,
+        `检测到缺失资料表：${data.missing.join('、')}。可在下方手动补充，或确认 Yuzuki 当前存档已开启。`,
+      ).className = 'sb-warn';
     else if (!data.ok)
       el('p', p, '未匹配到 Yuzuki 当前存档快照，仅使用其他已授权资料或手动补充。').className = 'sb-warn';
     if (data.double)
@@ -965,8 +967,11 @@ function mount(preserveScroll = true) {
       wbNames = detectWorldbookNames(ctx());
     }
     const onBooks = wbNames.filter((n) => c.worldbook?.books?.[n]?.on).length;
-    el('p', p, wbLoading ? '正在读取世界书…' : `已授权世界书 ${onBooks} / ${wbNames.length}（勾选与条目改动立即保存）`).className =
-      'sb-small';
+    el(
+      'p',
+      p,
+      wbLoading ? '正在读取世界书…' : `已授权世界书 ${onBooks} / ${wbNames.length}（勾选与条目改动立即保存）`,
+    ).className = 'sb-small';
     const wbBtns = el('div', p);
     wbBtns.className = 'sb-btn-row';
     button(wbBtns, '刷新世界书列表', () => {
@@ -1047,8 +1052,11 @@ function mount(preserveScroll = true) {
 
     const totalChars = data.rows.reduce((n, r) => n + r.text.length, 0);
     const sysChars = Object.keys(defaults).reduce((n, n2) => n + (prompts(s)[n2] || '').length, 0);
-    el('p', p, `当前授权资料约 ${totalChars} 字；内置提示词约 ${sysChars} 字（粗略字符估算，不是精确 token）。`).className =
-      'sb-small';
+    el(
+      'p',
+      p,
+      `当前授权资料约 ${totalChars} 字；内置提示词约 ${sysChars} 字（粗略字符估算，不是精确 token）。`,
+    ).className = 'sb-small';
     el('h4', p, '手动补充与排除');
     field(p, 'manual', '手动补充 / 手动导入摘要（请注明来源）', {
       type: 'textarea',
@@ -1157,7 +1165,15 @@ function mount(preserveScroll = true) {
           e.after != null ? ` · 等待 ${e.after}` : ''
         }${e.window != null ? ` · 窗口 ${e.window}` : ''}`,
       );
-      el('p', box, e.kind === '现场' ? `${e.subject}${e.change}。` : e.actor ? `${e.actor} ${e.object} → ${e.who}` : `${e.who}`);
+      el(
+        'p',
+        box,
+        e.kind === '现场'
+          ? `${e.subject}${e.change}。`
+          : e.actor
+            ? `${e.actor} ${e.object} → ${e.who}`
+            : `${e.who}`,
+      );
       const meta = [
         e.cause && `前因：${e.cause}`,
         e.actors && `动机者：${e.actors}`,
@@ -1169,8 +1185,11 @@ function mount(preserveScroll = true) {
       if (meta.length) el('p', box, meta.join('\n')).className = 'sb-small';
     }
     if (c.decisions?.length)
-      el('p', p, '本轮判断：' + c.decisions.map((d) => `${d.id || '事件'}→${d.reason}`).join('；')).className =
-        'sb-small';
+      el(
+        'p',
+        p,
+        '本轮判断：' + c.decisions.map((d) => `${d.id || '事件'}→${d.reason}`).join('；'),
+      ).className = 'sb-small';
     if (c.book?.rejected?.length)
       el('p', p, '已拦截候选：' + c.book.rejected.join('；')).className = 'sb-warn';
     line('实际注入正文', c.actual || '（本轮无，或尚未到注入时机）');
@@ -1430,7 +1449,11 @@ function mount(preserveScroll = true) {
     rememberBox.type = 'checkbox';
     rememberBox.name = 'rememberKey';
     rememberBox.checked = remembers;
-    el('span', rememberLabel, '在本机记住密钥（刷新页面后仍可用；只存于当前浏览器，不上传，也不写进方案或导出）');
+    el(
+      'span',
+      rememberLabel,
+      '在本机记住密钥（刷新页面后仍可用；只存于当前浏览器，不上传，也不写进方案或导出）',
+    );
     rememberBox.addEventListener('change', () => {
       if (scope()?.k !== k) return mount(false);
       try {
@@ -1598,8 +1621,11 @@ function mount(preserveScroll = true) {
         a.message = '已保存';
       }),
     );
-    el('p', p, '只统计请求次数与接口报告的 prompt/completion 用量；不显示输入输出单价，费用请自行查看服务商账单。').className =
-      'sb-small';
+    el(
+      'p',
+      p,
+      '只统计请求次数与接口报告的 prompt/completion 用量；不显示输入输出单价，费用请自行查看服务商账单。',
+    ).className = 'sb-small';
 
     el('h4', p, '导入 / 导出（脱敏）');
     const area = el('textarea', p);
@@ -1636,7 +1662,9 @@ function mount(preserveScroll = true) {
       if (applied.schemes) put(schemesKey(), normalizeSchemes(applied.schemes));
     });
     button(ioRow, '恢复默认', () => {
-      if (!confirm('恢复默认会重置设置、风格与提示词模块，并清除当前手记（不影响 Yuzuki 与聊天数据）。继续？'))
+      if (
+        !confirm('恢复默认会重置设置、风格与提示词模块，并清除当前手记（不影响 Yuzuki 与聊天数据）。继续？')
+      )
         return;
       put(s.gk, { ...defaults });
       localStorage.removeItem(s.pk);
@@ -1683,7 +1711,19 @@ function mount(preserveScroll = true) {
 
   const newList = root.querySelector('.sb-wb-list');
   if (newList) newList.scrollTop = wbScroll;
-  root.scrollTop = prevScroll;
+  const restore = () => {
+    root.scrollTop = prevScroll;
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (activeName) {
+      const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(activeName) : activeName;
+      const target = root.querySelector('[name="' + escaped + '"], [data-tab="' + escaped + '"]');
+      if (target && activeName.startsWith('tag_')) target.focus({ preventScroll: true });
+    }
+  };
+  restore();
+  requestAnimationFrame(restore);
+  setTimeout(restore, 0);
   if (activeTab === 'permission' && !wbTried) {
     wbTried = true;
     wbLoading = true;
@@ -1747,16 +1787,27 @@ function init() {
     menuEntry = document.createElement('div');
     menuEntry.id = id + '-entry';
     menuEntry.className = 'extension_container interactable';
-    menuEntry.innerHTML = '<div class="list-group-item flex-container flexGap5 interactable" role="button" tabindex="0"><div class="fa-fw fa-solid fa-wand-magic-sparkles extensionsMenuExtensionButton"></div><span>无声频段 · 长篇导演</span></div>';
-    const open = (event) => { event.preventDefault(); event.stopPropagation(); togglePanel(); menu.classList.remove('show'); };
+    menuEntry.innerHTML =
+      '<div class="list-group-item flex-container flexGap5 interactable" role="button" tabindex="0"><div class="fa-fw fa-solid fa-wand-magic-sparkles extensionsMenuExtensionButton"></div><span>无声频段 · 长篇导演</span></div>';
+    const open = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      togglePanel();
+      menu.classList.remove('show');
+    };
     menuEntry.onclick = open;
-    menuEntry.querySelector('.list-group-item').onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') open(event); };
+    menuEntry.querySelector('.list-group-item').onkeydown = (event) => {
+      if (event.key === 'Enter' || event.key === ' ') open(event);
+    };
     menu.insertBefore(menuEntry, menu.firstChild);
     return true;
   }
   installMenuEntry();
   menuRetryTimer = window.setInterval(() => {
-    if (installMenuEntry()) { clearInterval(menuRetryTimer); menuRetryTimer = undefined; }
+    if (installMenuEntry()) {
+      clearInterval(menuRetryTimer);
+      menuRetryTimer = undefined;
+    }
   }, 500);
   menuObserver = new MutationObserver(() => installMenuEntry());
   menuObserver.observe(document.body, { childList: true, subtree: true });
@@ -1768,7 +1819,11 @@ function init() {
   const onEscape = (event) => {
     if (event.key !== 'Escape' || root.hidden) return;
     const t = event.target;
-    if (t && typeof t.closest === 'function' && t.closest('input, textarea, select, [contenteditable="true"]'))
+    if (
+      t &&
+      typeof t.closest === 'function' &&
+      t.closest('input, textarea, select, [contenteditable="true"]')
+    )
       return;
     closePanel();
   };
